@@ -5,6 +5,42 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.115.2] - 2026-11-30
+
+### Changed
+
+- Dependency refresh for both applications: `@devopsplaybook.io/common-utils`
+  2.13.1, `@devopsplaybook.io/otel-utils` 1.14.5,
+  `@devopsplaybook.io/otel-utils-fastify` 1.11.4, `@fastify/compress` 9.3.1,
+  `@fastify/multipart` 10.1.9, `@fastify/rate-limit` 11.3.0, oxlint 1.96.0 and
+  the `@types/*` patches on the server; Nuxt 4.7.1, `marked` 18.4.0,
+  `dompurify` 3.5.0, `eslint` 10.16.0, `typescript-eslint` 8.74.0,
+  `vitest` 5.1.2, `@vue/test-utils` 2.6.0, `@vueuse/core` 15.1.0 and
+  `@devopsplaybook.io/common-web` 0.16.3 on the web.
+- **`@fastify/static` 10.1.11 → 11.0.0 (major)**: the only breaking change is
+  that `dotfiles` now defaults to `ignore` (plus the 10.1.12 fix for
+  CVE-2026-130811, where a denied dot-directory could still be listed). The
+  generated PWA output contains no dot-prefixed file and the application serves
+  no `/.well-known` path, so no option change is required; dotfile requests now
+  fall through to the SPA not-found handler instead of being served.
+- Docker build inputs: whisper.cpp `v1.9.5` → `v1.9.6` (ggml sync and CLI fixes
+  only, the `whisper-cli` flags used by the server are unchanged); the
+  `node:26-alpine` base images are already the latest Node 26 build.
+- Refreshed the pinned `common-utils` PR Verify and Main Build workflows to
+  commit `574a859`; `actions/checkout@v7.0.1` and `actions/setup-node@v7.1.0`
+  are already the latest releases.
+
+### Not upgraded
+
+- `typescript` stays at `^6.0.3` in `planner-web`: `vue-tsc` depends on
+  `@volar/typescript`, which requires `typescript <7` (7.0.2 drops the
+  `typescript/lib/tsc` entry point), and `typescript-eslint` 8.74.0 requires
+  `typescript <6.1.0`, so `npm run typecheck` and the lint config break on 7.
+- `@vite-pwa/nuxt` stays at `^1.1.1`: v2 replaces workbox with `unplugin-pwa`
+  and drops the `workbox.importScripts` option, which is how `sw-push.js` is
+  added to the service worker for push and `share_target`. Moving to v2 needs
+  the push service worker reworked, which is out of a dependency refresh.
+
 ## [0.115.1] - 2026-11-26
 
 ### Added
