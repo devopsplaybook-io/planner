@@ -3,6 +3,7 @@ import { User } from "../model/User";
 import { ApiKey } from "../model/ApiKey";
 import {
   AuthGenerateJWT,
+  AuthGetInteractiveSession,
   AuthGetUserSession,
   AuthInvalidateUserCache,
   AuthMustBeAdmin,
@@ -140,10 +141,11 @@ export class UsersRoutes {
       Body: { name: string; password: string };
     }
     fastify.post<PostSession>("/session", async (req, res) => {
-      // From token
-      const userSession = await AuthGetUserSession(req);
-      if (userSession.isAuthenticated) {
-        const user = await UsersDataGet(userSession.userId);
+      // From an interactive (JWT) session only: a long-lived API key must
+      // never be exchanged for a fresh token.
+      const session = await AuthGetInteractiveSession(req);
+      if (session) {
+        const user = await UsersDataGet(session.userId);
         if (!user) {
           return res.status(403).send({ error: "Authentication Failed" });
         }

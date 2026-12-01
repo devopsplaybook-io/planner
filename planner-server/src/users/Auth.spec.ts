@@ -451,6 +451,19 @@ describe("Auth", () => {
       ).toBeNull();
     });
 
+    it("should accept a JWT even when an API key is also present", async () => {
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({ userId: "user-1", tv: 0 });
+      mockUsersDataGet.mockResolvedValue(makeUser());
+      mockApiKeysDataGetByKey.mockResolvedValue({ userId: "user-1" });
+
+      const session = await AuthGetInteractiveSession({
+        headers: { authorization: "Bearer token", "x-api-key": "pk_valid" },
+      } as any);
+
+      expect(session?.credentialType).toBe("jwt");
+      expect(mockApiKeysDataGetByKey).not.toHaveBeenCalled();
+    });
+
     it("should return null for an anonymous request", async () => {
       expect(await AuthGetInteractiveSession({ headers: {} } as any)).toBeNull();
     });
