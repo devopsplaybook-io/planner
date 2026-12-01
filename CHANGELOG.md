@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.116.0] - 2026-12-01
+
+### Fixed
+
+- Moving a task or a note into another project now requires the **update**
+  permission on the destination project (403 otherwise), matching creation and
+  the dictation/template paths. Non-members still get 404 and archived
+  destinations still get 400.
+- `POST /api/users/session` no longer mints a JWT when the request is
+  authenticated only with `x-api-key`: it only refreshes an interactive JWT
+  session or performs a name/password login, so a long-lived API key can no
+  longer be exchanged for a 30-day token.
+
 ## [0.115.2] - 2026-11-30
 
 ### Changed

@@ -16,6 +16,7 @@
 - [x] Existing shorter passwords remain valid for login (no forced reset): the policy is enforced on set/change only, never on login.
 - [x] A login for an unknown username performs a bcrypt comparison against a fixed dummy hash, so a miss costs the same as a wrong password and response timing does not reveal which usernames exist.
 - [x] Unknown and existing usernames both answer the generic 403 `Authentication Failed`; the failed-login rate limiter is unchanged.
+- [x] `POST /api/users/session` mints a JWT only for an interactive (JWT) session or a successful name/password login; a request authenticated only with `x-api-key` never receives a token (it falls through to the name/password path), so a long-lived API key cannot be exchanged for a fresh session.
 
 ## Login with code
 
@@ -42,4 +43,4 @@
 - [x] Each event's SUMMARY carries `Project path / Task title` (project hierarchy is encoded in the project name); the event UID is stable so calendar clients update events in place.
 - [x] Settings → Profile has a "Calendar feed" section with the subscribe URL in https and webcal variants, copy buttons, and API key regeneration (regenerating invalidates previously subscribed URLs).
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-11-25_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_

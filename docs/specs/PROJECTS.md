@@ -24,7 +24,7 @@ Projects are the top-level organizational unit.
 ### User permissions
 
 - [x] For each user given access to a restricted project, the admin picks one permission level in the project dialog's Edit mode: **All** (default), **Update tasks**, **Comment** or **View** &mdash; one level per user per project, no granular flags.
-- [x] Levels are cumulative: View = read-only (the visibility rules decide what is readable; every write is rejected with 403); Comment = View + creating comments on tasks and notes, and editing/deleting only their own comments; Update = Comment + creating and updating tasks and notes, including status moves, checklist, labels, assignees, dependencies, attachments and moving an item to a project the user can see; All = Update + delete, clone and the Cancel flow.
+- [x] Levels are cumulative: View = read-only (the visibility rules decide what is readable; every write is rejected with 403); Comment = View + creating comments on tasks and notes, and editing/deleting only their own comments; Update = Comment + creating and updating tasks and notes, including status moves, checklist, labels, assignees, dependencies, attachments and moving an item to a project where the user has the Update permission; All = Update + delete, clone and the Cancel flow.
 - [x] Existing memberships keep full access: the migration defaults every stored membership to All, and newly granted users default to All.
 - [x] A permission value that is not one of the four levels fails closed to View, so a corrupt or unknown row can never grant more than read-only access; the legacy string-array access format keeps mapping to All.
 - [x] Admins bypass the levels and keep full rights; public projects are unaffected (every authenticated user keeps full rights on them).
@@ -78,4 +78,4 @@ Projects form a hierarchy through their names: a name containing `/` nests the p
 - [x] Whether the default project should be barred from being renamed into a sub-project path (e.g. `X/Default`) is not decided.
   - [NEEDS CLARIFICATION: the current assumption is no special-casing &mdash; the default project can live anywhere in the tree.]
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-11-07_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_

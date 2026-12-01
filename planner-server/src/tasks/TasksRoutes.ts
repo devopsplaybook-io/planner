@@ -705,6 +705,9 @@ export class TasksRoutes {
         if (project.archived) {
           return res.status(400).send({ error: "Project is archived" });
         }
+        if (!hasProjectPermission(project, userSession, "update")) {
+          return res.status(403).send({ error: permissionDeniedMessage("update") });
+        }
         movedToProject = project;
       }
       if (req.body.status) {

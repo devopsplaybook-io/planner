@@ -80,8 +80,8 @@ Tasks that used to repeat are now created from task templates (see [TASK_TEMPLAT
 
 - [x] Tasks inherit the visibility of their project (see [PROJECTS.md](PROJECTS.md)): non-admin users can only list and see tasks from public projects or restricted projects they are a member of; admins see all tasks.
 - [x] A task the user cannot see answers 404 on the task API, like a missing task.
-- [x] Creating a task requires the target project to be visible to the user; updating, deleting and interacting with a task (comments, assignees, labels, attachments) requires the task to be visible to the user; changing the project requires the target project to be visible to the user.
-- [x] Writes beyond reading also require the user's project permission level (see [PROJECTS.md](PROJECTS.md)): View users get 403 on every write; Comment users can create comments and edit/delete only their own; Update users can create and update tasks including comments, assignees, labels, dependencies, attachments, checklist, status moves and project changes (the target project still must be visible); All users can additionally delete, clone and cancel tasks; admins are unaffected.
+- [x] Creating a task requires the target project to be visible to the user; updating, deleting and interacting with a task (comments, assignees, labels, attachments) requires the task to be visible to the user; changing the project requires the user to have the update permission on the target project (which must also be visible to the user).
+- [x] Writes beyond reading also require the user's project permission level (see [PROJECTS.md](PROJECTS.md)): View users get 403 on every write; Comment users can create comments and edit/delete only their own; Update users can create and update tasks including comments, assignees, labels, dependencies, attachments, checklist, status moves and project changes (the target project must also grant the update permission); All users can additionally delete, clone and cancel tasks; admins are unaffected.
 - [x] A write below the user's permission level answers 403 with an error naming the required level; invisible projects still answer 404 and archived projects still reject edits with 400 &mdash; reading and visibility behavior are unchanged.
 
 ## Task List API
@@ -104,4 +104,4 @@ Tasks that used to repeat are now created from task templates (see [TASK_TEMPLAT
 - [x] Both label writes require the task to be visible (404 otherwise) and the project `update` permission (403 otherwise), like the other task sub-resources.
 - [x] Quiet mode (`quiet: true`, same permission) skips the "Labels updated" activity entry and the assignee push notification but still touches `dateUpdated` when the label set changes. It is meant for machine-managed labels (the LLM agent's transient `agent:running` state and `model:<model>` provenance) so automation does not flood the update feed or notify assignees.
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-11-08_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_

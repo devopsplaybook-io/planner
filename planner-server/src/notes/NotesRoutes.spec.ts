@@ -21,6 +21,7 @@ import {
 } from "./NotesData";
 import { AuthGetUserSession, AuthMustBeAuthenticated } from "../users/Auth";
 import { ProjectsDataGet } from "../projects/ProjectsData";
+import { permissionDeniedMessage } from "../projects/ProjectVisibility";
 import { Note } from "../model/Note";
 import { Project, ProjectUserAccess } from "../model/Project";
 
@@ -350,6 +351,55 @@ describe("NotesRoutes project visibility", () => {
     expect(NotesDataUpdate).not.toHaveBeenCalled();
     expect(note.projectId).toBe(from.id);
   });
+
+  it.each(["view", "comment"] as const)(
+    "should reject moving a note to a project where the user only has the %s permission",
+    async (permission) => {
+      const from = makeProject("public", []);
+      const to = makeProject("restricted", [{ userId: "user-1", permission }]);
+      const note = makeNote(from);
+      (NotesDataGet as jest.Mock).mockResolvedValue(note);
+      (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+        id === to.id ? to : from,
+      );
+
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${note.id}`,
+        payload: { projectId: to.id },
+      });
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({
+        error: permissionDeniedMessage("update"),
+      });
+      expect(NotesDataUpdate).not.toHaveBeenCalled();
+      expect(note.projectId).toBe(from.id);
+    },
+  );
+
+  it.each(["update", "all"] as const)(
+    "should move a note to a project where the user has the %s permission",
+    async (permission) => {
+      const from = makeProject("public", []);
+      const to = makeProject("restricted", [{ userId: "user-1", permission }]);
+      const note = makeNote(from);
+      (NotesDataGet as jest.Mock).mockResolvedValue(note);
+      (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+        id === to.id ? to : from,
+      );
+
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${note.id}`,
+        payload: { projectId: to.id },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(note.projectId).toBe(to.id);
+      expect(NotesDataUpdate).toHaveBeenCalledWith(note);
+    },
+  );
 
   it("should treat a project change to the current project as a no-op", async () => {
     const from = makeProject("public", []);

@@ -42,6 +42,7 @@ import {
 import { AuthGetUserSession, AuthMustBeAuthenticated } from "../users/Auth";
 import { UsersDataGet } from "../users/UsersData";
 import { ProjectsDataGet } from "../projects/ProjectsData";
+import { permissionDeniedMessage } from "../projects/ProjectVisibility";
 import { TaskImproveText } from "./TaskImprove";
 import { TaskActivityDataAdd, TaskActivityDataList } from "./TaskActivityData";
 import { Task } from "../model/Task";
@@ -1139,6 +1140,55 @@ describe("TasksRoutes project visibility", () => {
     expect(TasksDataUpdate).not.toHaveBeenCalled();
     expect(task.projectId).toBe(from.id);
   });
+
+  it.each(["view", "comment"] as const)(
+    "should reject moving a task to a project where the user only has the %s permission",
+    async (permission) => {
+      const from = makeProject("public", []);
+      const to = makeProject("restricted", [{ userId: "user-1", permission }]);
+      const task = makeTask(from);
+      (TasksDataGet as jest.Mock).mockResolvedValue(task);
+      (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+        id === to.id ? to : from,
+      );
+
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${task.id}`,
+        payload: { projectId: to.id },
+      });
+
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({
+        error: permissionDeniedMessage("update"),
+      });
+      expect(TasksDataUpdate).not.toHaveBeenCalled();
+      expect(task.projectId).toBe(from.id);
+    },
+  );
+
+  it.each(["update", "all"] as const)(
+    "should move a task to a project where the user has the %s permission",
+    async (permission) => {
+      const from = makeProject("public", []);
+      const to = makeProject("restricted", [{ userId: "user-1", permission }]);
+      const task = makeTask(from);
+      (TasksDataGet as jest.Mock).mockResolvedValue(task);
+      (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+        id === to.id ? to : from,
+      );
+
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${task.id}`,
+        payload: { projectId: to.id },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(task.projectId).toBe(to.id);
+      expect(TasksDataUpdate).toHaveBeenCalledWith(task);
+    },
+  );
 
   it("should treat a project change to the current project as a no-op", async () => {
     const from = makeProject("public", []);

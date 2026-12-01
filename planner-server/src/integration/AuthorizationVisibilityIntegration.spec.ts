@@ -18,9 +18,11 @@ import {
   getTemplateComment,
 } from "../tasktemplates/TaskTemplatesData";
 import {
+  hasProjectPermission,
   isProjectItemVisible,
   visibleProjectsCondition,
 } from "../projects/ProjectVisibility";
+import { ProjectsDataGet } from "../projects/ProjectsData";
 import {
   RecommendationGenerateForUser,
   RecommendationGetCached,
@@ -81,10 +83,11 @@ async function insertProject(
 async function insertProjectUser(
   projectId: string,
   userId: string,
+  permission = "all",
 ): Promise<void> {
   await DbUtilsExecSQL(
-    "INSERT INTO project_users (projectId, userId) VALUES (?,?)",
-    [projectId, userId],
+    "INSERT INTO project_users (projectId, userId, permission) VALUES (?,?,?)",
+    [projectId, userId, permission],
   );
 }
 
@@ -320,6 +323,46 @@ describe("authorization and visibility hardening (integration)", () => {
           userSession("u-m2-admin", "admin"),
         ),
       ).toBe(true);
+    });
+  });
+
+  describe("Group A — moving into a project requires update", () => {
+    it("should grant the move only when the destination membership allows update", async () => {
+      await insertUser("u-a");
+      await insertUser("u-a-nonmember");
+      await insertProject("p-a-source");
+      await insertProject("p-a-view", "restricted");
+      await insertProject("p-a-comment", "restricted");
+      await insertProject("p-a-update", "restricted");
+      await insertProjectUser("p-a-view", "u-a", "view");
+      await insertProjectUser("p-a-comment", "u-a", "comment");
+      await insertProjectUser("p-a-update", "u-a", "update");
+
+      const session = userSession("u-a");
+
+      const source = await ProjectsDataGet("p-a-source");
+      const view = await ProjectsDataGet("p-a-view");
+      const comment = await ProjectsDataGet("p-a-comment");
+      const update = await ProjectsDataGet("p-a-update");
+
+      expect(hasProjectPermission(source, session, "update")).toBe(true);
+      expect(hasProjectPermission(view, session, "update")).toBe(false);
+      expect(hasProjectPermission(comment, session, "update")).toBe(false);
+      expect(hasProjectPermission(update, session, "update")).toBe(true);
+
+      // Members can see the destination (404 is reserved for non-members)
+      expect(
+        await isProjectItemVisible({ projectId: "p-a-view" }, session),
+      ).toBe(true);
+      expect(
+        await isProjectItemVisible({ projectId: "p-a-comment" }, session),
+      ).toBe(true);
+      expect(
+        await isProjectItemVisible(
+          { projectId: "p-a-view" },
+          userSession("u-a-nonmember"),
+        ),
+      ).toBe(false);
     });
   });
 

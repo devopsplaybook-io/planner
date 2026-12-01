@@ -11,6 +11,7 @@ import { Task } from "../model/Task";
 import { User } from "../model/User";
 import {
   AuthGenerateJWT,
+  AuthGetInteractiveSession,
   AuthGetUserSession,
   AuthInvalidateUserCache,
   AuthMustBeAdmin,
@@ -42,6 +43,7 @@ import { ProjectsDataList } from "../projects/ProjectsData";
 
 jest.mock("./Auth", () => ({
   AuthGenerateJWT: jest.fn(),
+  AuthGetInteractiveSession: jest.fn(),
   AuthGetUserSession: jest.fn(),
   AuthInvalidateUserCache: jest.fn(),
   AuthMustBeAdmin: jest.fn(),
@@ -179,6 +181,7 @@ describe("UsersRoutes", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (AuthGetInteractiveSession as jest.Mock).mockResolvedValue(null);
     (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
     (AuthMustBeAdmin as jest.Mock).mockResolvedValue(undefined);
     (AuthGenerateJWT as jest.Mock).mockResolvedValue("fake-token");
@@ -191,7 +194,12 @@ describe("UsersRoutes", () => {
   // ==================== SESSION (Login) ====================
   it("should refresh the token for an already authenticated session", async () => {
     const user = makeUser({ id: "user-1", name: "alice" });
-    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    (AuthGetInteractiveSession as jest.Mock).mockResolvedValue({
+      userId: "user-1",
+      userName: "User",
+      role: "user",
+      credentialType: "jwt",
+    });
     (UsersDataGet as jest.Mock).mockResolvedValue(user);
 
     const res = await app.inject({ method: "POST", url: "/session", payload: {} });
@@ -201,10 +209,41 @@ describe("UsersRoutes", () => {
     expect(UsersDataGet).toHaveBeenCalledWith("user-1");
   });
 
-  it("should answer 400 when the name is missing", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
+  it("should not mint a token from an API-key-only request", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/session",
+      headers: { "x-api-key": "pk_x" },
     });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Missing: Name");
+    expect(AuthGenerateJWT).not.toHaveBeenCalled();
+    expect(res.json().token).toBeUndefined();
+  });
+
+  it("should mint a token when a JWT and an API key are both present", async () => {
+    const user = makeUser({ id: "user-1", name: "alice" });
+    (AuthGetInteractiveSession as jest.Mock).mockResolvedValue({
+      userId: "user-1",
+      userName: "User",
+      role: "user",
+      credentialType: "jwt",
+    });
+    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/session",
+      headers: { authorization: "Bearer token", "x-api-key": "pk_x" },
+      payload: {},
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json().token).toBe("fake-token");
+  });
+
+  it("should answer 400 when the name is missing", async () => {
     const res = await app.inject({
       method: "POST",
       url: "/session",
@@ -214,9 +253,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should answer 400 (not 500) when the session body is missing", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     const res = await app.inject({ method: "POST", url: "/session" });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("Missing: Name");
@@ -224,9 +260,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should answer 400 for a malformed JSON session body", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     const res = await app.inject({
       method: "POST",
       url: "/session",
@@ -238,9 +271,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should answer 403 for unknown credentials without leaking which part failed", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
     const res = await app.inject({
       method: "POST",
@@ -255,9 +285,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should answer 201 with a token on a correct login", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     const user = makeUser({ id: "user-1", name: "alice" });
     (UsersDataGetByName as jest.Mock).mockResolvedValue(user);
     (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(true);
@@ -274,9 +301,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should let a legacy short password log in without policy validation", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     const user = makeUser({ id: "user-1", name: "legacy" });
     (UsersDataGetByName as jest.Mock).mockResolvedValue(user);
     (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(true);
@@ -292,9 +316,6 @@ describe("UsersRoutes", () => {
   });
 
   it("should answer 429 with Retry-After after too many failures", async () => {
-    (AuthGetUserSession as jest.Mock).mockResolvedValue({
-      isAuthenticated: false,
-    });
     (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
     const payload = { name: "bruteforce-target", password: "wrong" };
 
