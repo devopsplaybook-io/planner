@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.121.0] - 2026-12-02
+
+### Fixed
+
+- Dashboard AI recommendations keep a task title containing `$` (`$&`, `$'`, `` $` ``, `$$`) literal: task links are injected with a replacer function instead of a string replacement, so the surrounding HTML is no longer duplicated or mangled.
+- Rendered markdown only loads same-origin images (site-relative paths and the same-origin attachment endpoints); external and protocol-relative image sources are removed to prevent tracking pixels, while external links still open in a new tab.
+- The runtime Docker image contains production dependencies only: the server devDependencies are pruned after the build, so build, lint and test tooling is no longer shipped.
+- Web unit tests pin `Europe/Paris` through the Vitest configuration (the only pool-independent way) instead of setting `process.env.TZ` at module top, so they pass under any worker pool or host timezone.
+
+### Changed
+
+- `npm audit fix` refreshed in-range web build tooling (serialize-javascript, cross-spawn, terser, tar). The remaining `minimatch` advisory chain is tracked for an upstream Nuxt/Nitropack upgrade; `npm audit fix --force` (a Nuxt downgrade) is deliberately not applied.
+
 ## [0.120.0] - 2026-12-02
 
 ### Changed

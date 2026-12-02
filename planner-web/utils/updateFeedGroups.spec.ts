@@ -7,8 +7,8 @@ import {
 import type { UpdateFeedEntry } from "../stores/tasks";
 
 // Exercises a positive-UTC-offset timezone where a UTC-based day split would
-// shift local-morning entries to the previous day (set before any Date)
-process.env.TZ = "Europe/Paris";
+// shift local-morning entries to the previous day (TZ is pinned in
+// vitest.config.mts so it applies to every worker pool)
 
 function entry(
   id: string,

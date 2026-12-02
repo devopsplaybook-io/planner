@@ -173,6 +173,7 @@
 <script setup>
 import { renderMarkdown } from "../composables/useMarkdown";
 import { parseLabelQuery, serializeLabelQuery } from "../utils/labels";
+import { injectTaskLinks } from "../utils/taskLinks";
 
 const DONE_WINDOW_DAYS = 30;
 
@@ -203,32 +204,10 @@ const recentlyDone = computed(() => dashboardData.value.recentlyDone ?? []);
 
 function renderRecommendationMarkdown(text) {
   if (!text) return "";
-  return injectTaskLinks(renderMarkdown(text));
-}
-
-// Task titles are interpolated into HTML attributes and content below, so
-// they must be escaped even though the markdown itself is already sanitized
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function injectTaskLinks(html) {
-  if (!html || !recommendationStore.recommendation?.tasks) return html;
-  let result = html;
-  for (const task of recommendationStore.recommendation.tasks) {
-    const escapedId = task.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(escapedId, "g");
-    result = result.replace(
-      regex,
-      `<a href="/tasks/${escapeHtml(task.id)}" class="task-badge">${escapeHtml(task.title)}</a>`,
-    );
-  }
-  return result;
+  return injectTaskLinks(
+    renderMarkdown(text),
+    recommendationStore.recommendation?.tasks,
+  );
 }
 
 function formatDate(dateStr) {
