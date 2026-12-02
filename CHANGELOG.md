@@ -5,6 +5,17 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.119.0] - 2026-12-02
+
+### Fixed
+
+- The external STT path no longer reads the whole audio file into memory:
+  dictation audio is streamed from disk as a multipart body (`fs.openAsBlob`
+  + native `FormData`) and the same file is reused for the retry without the
+  vocabulary prompt. Each request is capped at
+  `max(DICTATION_MAX_UPLOAD_MB, DICTATION_IMPORT_MAX_MB)` (200 MB by default)
+  with a 10 MB response cap, so a single request cannot exhaust memory.
+
 ## [0.118.0] - 2026-12-02
 
 ### Fixed

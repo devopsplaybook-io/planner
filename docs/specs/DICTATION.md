@@ -60,6 +60,7 @@ All long-running work is persisted in the database and resumed after a restart. 
   - [x] `DELETE /api/dictation/vocabulary/:id` answers `204`, or `404` when the term is not owned by the caller.
 - [x] Prompt composition takes project terms first, then personal terms, dedupes case-insensitively, strips newlines/control characters and caps the result at `DICTATION_HOTWORDS_MAX` (default 50) terms and a hard character limit.
 - [x] The composed prompt biases both engines: whisper.cpp receives it through `--prompt`, external OpenAI-compatible endpoints receive it as the `prompt` form field; when an external endpoint rejects `prompt` (`400`/`422`) the transcription is retried once without it, so vocabulary can never break a previously working endpoint.
+  - [x] The external upload is streamed from disk as a multipart body instead of being fully buffered in memory, and a single request is capped at `max(DICTATION_MAX_UPLOAD_MB, DICTATION_IMPORT_MAX_MB)`; the retry reuses the same file handle/blob, so the audio is never re-read.
 - [x] Vocabulary terms, prompts and transcripts are never logged or exported; only aggregate counters (`hotwords.count`, `segments.count`, `low_confidence.count`) reach telemetry.
 - [x] Embedded STT requests full JSON from `whisper-cli` (`-ojf -of <base>`) and derives optional `segments: [{ text, fromMs, toMs, confidence }]` by averaging usable token probabilities (clamped to 0..1, `null` when no usable token), capped in count; a missing or malformed JSON file yields `segments: null` and never fails the job, while the plain stdout transcript is unchanged for existing clients.
 - [x] External jobs report `segments: null`; the review degrades gracefully without confidence.
@@ -238,4 +239,4 @@ All long-running work is persisted in the database and resumed after a restart. 
 
 ## Implementation Status
 
-`[x]` = Done &ensp; `[~]` = Partial &ensp; `[ ]` = Not Started &ensp; | &ensp; Last spec review: 2026-11-08
+`[x]` = Done &ensp; `[~]` = Partial &ensp; `[ ]` = Not Started &ensp; | &ensp; Last spec review: 2026-12-02
