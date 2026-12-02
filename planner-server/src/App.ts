@@ -291,6 +291,7 @@ Promise.resolve()
       async (instance) => {
         await new TasksRoutes(
           config.RATE_LIMIT_LLM_IMPROVE_MAX,
+          config.DATA_DIR,
         ).getRoutes(instance);
       },
       { prefix: "/api/tasks" },
@@ -298,7 +299,7 @@ Promise.resolve()
 
     await fastify.register(
       async (instance) => {
-        await new NotesRoutes().getRoutes(instance);
+        await new NotesRoutes(config.DATA_DIR).getRoutes(instance);
       },
       { prefix: "/api/notes" },
     );
@@ -386,7 +387,7 @@ Promise.resolve()
 
     await fastify.register(
       async (instance) => {
-        await new TaskTemplatesRoutes().getRoutes(instance);
+        await new TaskTemplatesRoutes(config.DATA_DIR).getRoutes(instance);
       },
       { prefix: "/api/task-templates" },
     );

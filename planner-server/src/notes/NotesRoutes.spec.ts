@@ -1203,3 +1203,71 @@ describe("NotesRoutes attachments", () => {
     expect(addNoteAttachment).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("NotesRoutes attachment data dir", () => {
+  let app: FastifyInstance;
+
+  const userSession = {
+    isAuthenticated: true,
+    userId: "user-1",
+    userName: "User",
+    role: "user" as const,
+  };
+
+  beforeAll(async () => {
+    app = Fastify();
+    await app.register(fastifyMultipart, { limits: { fileSize: 1024 } });
+    await new NotesRoutes("/custom-data").getRoutes(app);
+    await app.ready();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    (AuthMustBeAuthenticated as jest.Mock).mockResolvedValue(undefined);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("should store uploads under the configured data dir", async () => {
+    const project = new Project();
+    project.name = "P";
+    project.visibility = "public";
+    project.userAccess = [];
+    const note = new Note();
+    note.projectId = project.id;
+    note.title = "Note";
+    (NotesDataGet as jest.Mock).mockResolvedValue(note);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
+    const mockFs = require("fs-extra") as any;
+    mockFs.ensureDir.mockResolvedValue(undefined);
+    mockFs.createWriteStream.mockReturnValue(
+      new Writable({ write(_chunk, _enc, cb) { cb(); } }),
+    );
+
+    const boundary = "----jestnotedatadir";
+    const head = Buffer.from(
+      `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="file"; filename="file.bin"\r\n' +
+        "Content-Type: application/octet-stream\r\n\r\n",
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const res = await app.inject({
+      method: "POST",
+      url: `/${note.id}/attachments`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.concat([head, Buffer.alloc(64, "a"), tail]),
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockFs.ensureDir).toHaveBeenCalledWith(
+      "/custom-data/attachments/notes",
+    );
+    expect(addNoteAttachment).toHaveBeenCalledTimes(1);
+    const filePath = (addNoteAttachment as jest.Mock).mock.calls[0][2];
+    expect(filePath.startsWith("/custom-data/attachments/notes/")).toBe(true);
+  });
+});

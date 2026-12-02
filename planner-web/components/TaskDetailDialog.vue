@@ -745,6 +745,7 @@
 import { renderMarkdown } from "../composables/useMarkdown";
 import { formatRelativeTime } from "../utils/relativeTime";
 import { MACHINE_LABEL_PREFIXES } from "../utils/labels";
+import { buildCancelledTitle } from "../utils/title";
 import {
   loadCommentDraft,
   clearCommentDraft,
@@ -1713,10 +1714,7 @@ async function cancelTask() {
   dialogError.value = "";
   cancelling.value = true;
   try {
-    const suffix = " [cancelled]";
-    const newTitle = task.value.title.endsWith(suffix)
-      ? task.value.title
-      : task.value.title + suffix;
+    const newTitle = buildCancelledTitle(task.value.title);
     await tasksStore.update(props.taskId, {
       status: "Done",
       title: newTitle,

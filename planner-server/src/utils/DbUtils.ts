@@ -51,7 +51,14 @@ export async function DbUtilsClose(): Promise<void> {
   database = null;
 }
 
-/** Convert SQLite ? placeholders to PostgreSQL $1, $2, ... numbering */
+/**
+ * Convert SQLite ? placeholders to PostgreSQL $1, $2, ... numbering.
+ *
+ * This is a plain textual rewrite: it is not SQL-aware and every "?" is
+ * treated as a placeholder, including one inside a string literal or the
+ * PostgreSQL JSON "?" operator. SQL passed through this helper must therefore
+ * never contain a literal "?".
+ */
 export function convertToPostgresPlaceholders(sql: string): string {
   let paramIndex = 1;
   return sql.replace(/\?/g, () => `$${paramIndex++}`);

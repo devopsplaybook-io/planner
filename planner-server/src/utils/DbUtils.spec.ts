@@ -29,6 +29,17 @@ describe("DbUtils", () => {
       const result = convertToPostgresPlaceholders("VALUES (?, ?, ?, ?, ?)");
       expect(result).toBe("VALUES ($1, $2, $3, $4, $5)");
     });
+
+    it("should treat a literal ? inside SQL as a placeholder (documented constraint)", () => {
+      // The helper is not string-literal aware: SQL passed through it must
+      // never contain a literal "?" (here in a string literal and the
+      // PostgreSQL JSON "?" operator) because both get rewritten as $n.
+      expect(
+        convertToPostgresPlaceholders(
+          "SELECT '?' AS q WHERE data ? 'k' AND id = ?",
+        ),
+      ).toBe("SELECT '$1' AS q WHERE data $2 'k' AND id = $3");
+    });
   });
 
   describe("DbUtilsGetType", () => {

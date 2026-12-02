@@ -1080,3 +1080,60 @@ describe("TaskTemplatesRoutes attachments", () => {
     );
   });
 });
+
+describe("TaskTemplatesRoutes attachment data dir", () => {
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    app = Fastify();
+    await app.register(fastifyMultipart, { limits: { fileSize: 1024 } });
+    await new TaskTemplatesRoutes("/custom-data").getRoutes(app);
+    await app.ready();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    (AuthMustBeAuthenticated as jest.Mock).mockResolvedValue(undefined);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("should store uploads under the configured data dir", async () => {
+    const template = makeTemplate(publicProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
+    const mockFs = require("fs-extra") as any;
+    mockFs.ensureDir.mockResolvedValue(undefined);
+    mockFs.createWriteStream.mockReturnValue(
+      new Writable({ write(_chunk, _enc, cb) { cb(); } }),
+    );
+
+    const boundary = "----jesttemplatedatadir";
+    const head = Buffer.from(
+      `--${boundary}\r\n` +
+        'Content-Disposition: form-data; name="file"; filename="file.bin"\r\n' +
+        "Content-Type: application/octet-stream\r\n\r\n",
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const res = await app.inject({
+      method: "POST",
+      url: `/${template.id}/attachments`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: Buffer.concat([head, Buffer.alloc(64, "a"), tail]),
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(mockFs.ensureDir).toHaveBeenCalledWith(
+      "/custom-data/attachments/task-templates",
+    );
+    expect(addTemplateAttachment).toHaveBeenCalledTimes(1);
+    const filePath = (addTemplateAttachment as jest.Mock).mock.calls[0][2];
+    expect(filePath.startsWith("/custom-data/attachments/task-templates/")).toBe(
+      true,
+    );
+  });
+});

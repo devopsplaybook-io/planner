@@ -13,11 +13,21 @@ import {
   resolveTaskStatus,
   MAX_LABEL_LENGTH,
   MAX_LIST_LIMIT,
+  MAX_TASK_CHECKLIST_ITEM_LENGTH,
+  MAX_TASK_CHECKLIST_ITEMS,
+  MAX_TASK_DESCRIPTION_LENGTH,
+  MAX_TASK_TITLE_LENGTH,
   TASKS_DEFAULT_LIMIT,
+  TASK_PRIORITIES,
   TasksRoutes,
   validateAssigneeList,
   validateDependencies,
   validateLabelList,
+  validateTaskChecklist,
+  validateTaskDescription,
+  validateTaskDueDate,
+  validateTaskPriority,
+  validateTaskTitle,
 } from "./TasksRoutes";
 import {
   TasksDataAdd,
@@ -264,6 +274,174 @@ describe("validateLabelList", () => {
     expect(() => validateLabelList("nope", "add")).toThrow(
       "Invalid: add (must be an array of strings)",
     );
+  });
+});
+
+describe("validateTaskTitle", () => {
+  it("should accept a non-empty string and keep its case", () => {
+    expect(validateTaskTitle("Write the report")).toBe("Write the report");
+  });
+
+  it("should accept a title of exactly the maximum length", () => {
+    const title = "x".repeat(MAX_TASK_TITLE_LENGTH);
+    expect(validateTaskTitle(title)).toBe(title);
+  });
+
+  it("should reject non-string, empty and whitespace-only titles", () => {
+    for (const value of [undefined, null, 42, {}, [], "", "   "]) {
+      expect(() => validateTaskTitle(value)).toThrow(
+        "Invalid: title (must be a non-empty string)",
+      );
+    }
+  });
+
+  it("should reject a title longer than the maximum", () => {
+    expect(() => validateTaskTitle("x".repeat(MAX_TASK_TITLE_LENGTH + 1))).toThrow(
+      `at most ${MAX_TASK_TITLE_LENGTH} characters`,
+    );
+  });
+});
+
+describe("validateTaskDescription", () => {
+  it("should treat null and undefined as an empty description", () => {
+    expect(validateTaskDescription(null)).toBe("");
+    expect(validateTaskDescription(undefined)).toBe("");
+  });
+
+  it("should accept a description of exactly the maximum length", () => {
+    const description = "x".repeat(MAX_TASK_DESCRIPTION_LENGTH);
+    expect(validateTaskDescription(description)).toBe(description);
+  });
+
+  it("should reject a description longer than the maximum", () => {
+    expect(() =>
+      validateTaskDescription("x".repeat(MAX_TASK_DESCRIPTION_LENGTH + 1)),
+    ).toThrow(`at most ${MAX_TASK_DESCRIPTION_LENGTH} characters`);
+  });
+
+  it("should reject a non-string description", () => {
+    for (const value of [42, {}, []]) {
+      expect(() => validateTaskDescription(value)).toThrow(
+        "Invalid: description (must be a string)",
+      );
+    }
+  });
+});
+
+describe("validateTaskPriority", () => {
+  it("should accept every known priority", () => {
+    for (const priority of TASK_PRIORITIES) {
+      expect(validateTaskPriority(priority)).toBe(priority);
+    }
+  });
+
+  it("should return undefined for absent or empty values", () => {
+    expect(validateTaskPriority(undefined)).toBeUndefined();
+    expect(validateTaskPriority(null)).toBeUndefined();
+    expect(validateTaskPriority("")).toBeUndefined();
+  });
+
+  it("should reject an unknown priority", () => {
+    expect(() => validateTaskPriority("urgent")).toThrow(
+      "Invalid: priority (must be one of: high, medium, low)",
+    );
+  });
+});
+
+describe("validateTaskDueDate", () => {
+  it("should accept a strict calendar date", () => {
+    expect(validateTaskDueDate("2026-12-31")).toBe("2026-12-31");
+    expect(validateTaskDueDate("2024-02-29")).toBe("2024-02-29");
+  });
+
+  it("should return undefined for absent or empty values", () => {
+    expect(validateTaskDueDate(undefined)).toBeUndefined();
+    expect(validateTaskDueDate(null)).toBeUndefined();
+    expect(validateTaskDueDate("")).toBeUndefined();
+  });
+
+  it("should reject non-ISO and free-form dates", () => {
+    for (const value of ["tomorrow", "31/12/2026", "2026-1-1", "2026-12-31T10:00:00Z", 20261231]) {
+      expect(() => validateTaskDueDate(value)).toThrow(
+        "Invalid: dueDate (must be an ISO date, YYYY-MM-DD)",
+      );
+    }
+  });
+
+  it("should reject calendar overflow such as 2026-02-31", () => {
+    expect(() => validateTaskDueDate("2026-02-31")).toThrow(
+      "Invalid: dueDate (must be an ISO date, YYYY-MM-DD)",
+    );
+  });
+});
+
+describe("validateTaskChecklist", () => {
+  it("should normalize items to exactly {text, done} and trim the text", () => {
+    expect(
+      validateTaskChecklist([
+        { text: "  First  ", done: false, extra: "dropped" },
+        { text: "Second", done: true },
+      ]),
+    ).toEqual([
+      { text: "First", done: false },
+      { text: "Second", done: true },
+    ]);
+  });
+
+  it("should accept an empty checklist and the maximum item count", () => {
+    expect(validateTaskChecklist([])).toEqual([]);
+    const items = Array.from({ length: MAX_TASK_CHECKLIST_ITEMS }, (_, i) => ({
+      text: `item ${i}`,
+      done: false,
+    }));
+    expect(validateTaskChecklist(items)).toHaveLength(MAX_TASK_CHECKLIST_ITEMS);
+  });
+
+  it("should reject a payload that is not an array", () => {
+    for (const value of [undefined, null, "x", 42, {}]) {
+      expect(() => validateTaskChecklist(value)).toThrow(
+        "Invalid: checklist (must be an array)",
+      );
+    }
+  });
+
+  it("should reject more than the maximum number of items", () => {
+    const items = Array.from(
+      { length: MAX_TASK_CHECKLIST_ITEMS + 1 },
+      (_, i) => ({ text: `item ${i}`, done: false }),
+    );
+    expect(() => validateTaskChecklist(items)).toThrow(
+      `at most ${MAX_TASK_CHECKLIST_ITEMS} items`,
+    );
+  });
+
+  it("should reject an empty or whitespace-only item text", () => {
+    for (const text of ["", "   "]) {
+      expect(() => validateTaskChecklist([{ text, done: false }])).toThrow(
+        "item text must be non-empty",
+      );
+    }
+  });
+
+  it("should reject an item text longer than the maximum", () => {
+    const text = "x".repeat(MAX_TASK_CHECKLIST_ITEM_LENGTH + 1);
+    expect(() => validateTaskChecklist([{ text, done: false }])).toThrow(
+      `at most ${MAX_TASK_CHECKLIST_ITEM_LENGTH} characters`,
+    );
+  });
+
+  it("should reject a non-boolean done flag", () => {
+    expect(() =>
+      validateTaskChecklist([{ text: "ok", done: "yes" }]),
+    ).toThrow("item done must be a boolean");
+  });
+
+  it("should reject an item that is not an object", () => {
+    for (const item of [null, "text", 42, []]) {
+      expect(() => validateTaskChecklist([item])).toThrow(
+        "each item must be an object",
+      );
+    }
   });
 });
 
@@ -976,6 +1154,57 @@ describe("TasksRoutes project visibility", () => {
     expect((TasksDataAdd as jest.Mock).mock.calls[0][0].status).toBe("To Do");
   });
 
+  it("should create a task with a valid priority, due date, description and checklist", async () => {
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: {
+        projectId: publicProject.id,
+        title: "New",
+        description: "Details",
+        priority: "high",
+        dueDate: "2026-12-31",
+        checklist: [{ text: "First", done: false }],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const created = (TasksDataAdd as jest.Mock).mock.calls[0][0];
+    expect(created.title).toBe("New");
+    expect(created.description).toBe("Details");
+    expect(created.priority).toBe("high");
+    expect(created.dueDate).toBe("2026-12-31");
+    expect(created.checklist).toEqual([{ text: "First", done: false }]);
+  });
+
+  it.each([
+    ["dueDate", "tomorrow"],
+    ["dueDate", "2026-02-31"],
+    ["priority", "urgent"],
+    ["title", "x".repeat(MAX_TASK_TITLE_LENGTH + 1)],
+    ["description", "x".repeat(MAX_TASK_DESCRIPTION_LENGTH + 1)],
+    [
+      "checklist",
+      Array.from({ length: MAX_TASK_CHECKLIST_ITEMS + 1 }, (_, i) => ({
+        text: `item ${i}`,
+        done: false,
+      })),
+    ],
+  ])(
+    "should reject an invalid %s at creation with 400 and persist nothing",
+    async (field, value) => {
+      (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+      const res = await app.inject({
+        method: "POST",
+        url: "/",
+        payload: { projectId: publicProject.id, title: "New", [field]: value },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain(field);
+      expect(TasksDataAdd).not.toHaveBeenCalled();
+    },
+  );
+
   // ==================== UPDATE / DELETE ====================
   it("should reject task update for a user who cannot see the task", async () => {
     const task = makeTask(hiddenProject);
@@ -1033,6 +1262,77 @@ describe("TasksRoutes project visibility", () => {
     expect(TasksDataUpdate).toHaveBeenCalledWith(task);
     expect(res.json().checklist).toEqual([]);
   });
+
+  it("should clear the due date when PUT sends null", async () => {
+    const task = makeTask(publicProject);
+    task.dueDate = "2026-12-31";
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { dueDate: null },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(task.dueDate).toBeUndefined();
+    expect(TasksDataUpdate).toHaveBeenCalledWith(task);
+  });
+
+  it("should update the priority, due date, description and checklist", async () => {
+    const task = makeTask(publicProject);
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: {
+        title: "Renamed",
+        description: "Details",
+        priority: "low",
+        dueDate: "2026-11-15",
+        checklist: [{ text: "Step", done: true }],
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(task.title).toBe("Renamed");
+    expect(task.description).toBe("Details");
+    expect(task.priority).toBe("low");
+    expect(task.dueDate).toBe("2026-11-15");
+    expect(task.checklist).toEqual([{ text: "Step", done: true }]);
+    expect(TasksDataUpdate).toHaveBeenCalledWith(task);
+  });
+
+  it.each([
+    ["dueDate", "tomorrow"],
+    ["dueDate", "2026-02-31"],
+    ["priority", "urgent"],
+    ["title", ""],
+    ["title", "x".repeat(MAX_TASK_TITLE_LENGTH + 1)],
+    ["description", "x".repeat(MAX_TASK_DESCRIPTION_LENGTH + 1)],
+    [
+      "checklist",
+      Array.from({ length: MAX_TASK_CHECKLIST_ITEMS + 1 }, (_, i) => ({
+        text: `item ${i}`,
+        done: false,
+      })),
+    ],
+  ])(
+    "should reject an invalid %s on update with 400 and persist nothing",
+    async (field, value) => {
+      const task = makeTask(publicProject);
+      task.title = "Original";
+      (TasksDataGet as jest.Mock).mockResolvedValue(task);
+      (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${task.id}`,
+        payload: { [field]: value },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain(field);
+      expect(TasksDataUpdate).not.toHaveBeenCalled();
+    },
+  );
 
   // ==================== PROJECT CHANGE ====================
   it("should move a task to a visible target project", async () => {
@@ -3258,5 +3558,80 @@ describe("TasksRoutes project permission levels", () => {
     });
     expect(res.statusCode).toBe(403);
     expect(removeAssignee).not.toHaveBeenCalled();
+  });
+});
+
+describe("TasksRoutes attachment data dir", () => {
+  let app: FastifyInstance;
+
+  const userSession = {
+    isAuthenticated: true,
+    userId: "user-1",
+    userName: "User",
+    role: "user" as const,
+  };
+
+  beforeAll(async () => {
+    app = Fastify();
+    await app.register(fastifyMultipart, { limits: { fileSize: 1024 } });
+    await new TasksRoutes(30, "/custom-data").getRoutes(app);
+    await app.ready();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    (AuthMustBeAuthenticated as jest.Mock).mockResolvedValue(undefined);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it("should store uploads under the configured data dir, not process.env.DATA_DIR", async () => {
+    const project = new Project();
+    project.name = "P";
+    project.visibility = "public";
+    project.userAccess = [];
+    const task = new Task();
+    task.projectId = project.id;
+    task.title = "Task";
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
+    const mockFs = require("fs-extra") as any;
+    mockFs.ensureDir.mockResolvedValue(undefined);
+    mockFs.createWriteStream.mockReturnValue(
+      new Writable({ write(_chunk, _enc, cb) { cb(); } }),
+    );
+
+    const previous = process.env.DATA_DIR;
+    process.env.DATA_DIR = "/env-data";
+    try {
+      const boundary = "----jestdatadir";
+      const head = Buffer.from(
+        `--${boundary}\r\n` +
+          'Content-Disposition: form-data; name="file"; filename="x.bin"\r\n' +
+          "Content-Type: application/octet-stream\r\n\r\n",
+      );
+      const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+      const res = await app.inject({
+        method: "POST",
+        url: `/${task.id}/attachments`,
+        headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+        payload: Buffer.concat([head, Buffer.alloc(64, "a"), tail]),
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(mockFs.ensureDir).toHaveBeenCalledWith(
+        "/custom-data/attachments/tasks",
+      );
+      expect(addTaskAttachment).toHaveBeenCalledTimes(1);
+      const filePath = (addTaskAttachment as jest.Mock).mock.calls[0][2];
+      expect(filePath.startsWith("/custom-data/attachments/tasks/")).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.DATA_DIR;
+      else process.env.DATA_DIR = previous;
+    }
   });
 });
