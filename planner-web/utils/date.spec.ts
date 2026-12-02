@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { formatLocalDate } from "./date";
 
 // Exercises a positive-UTC-offset timezone where toISOString() shifts a
-// local-midnight date to the previous day (set before any Date is built)
-process.env.TZ = "Europe/Paris";
+// local-midnight date to the previous day (TZ is pinned in vitest.config.mts
+// so it applies to every worker pool)
 
 describe("formatLocalDate", () => {
   it("keeps a local-midnight date on the same calendar day (UTC+)", () => {
