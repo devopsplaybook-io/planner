@@ -57,9 +57,36 @@ const ALLOWED_ATTR = [
   "rel",
 ];
 
-// http/https/mailto plus site-relative URLs
+// Links allow http/https/mailto plus site-relative URLs; images are narrowed
+// further by the same-origin hook below.
 const ALLOWED_URI_REGEXP =
   /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;
+
+// Image origin policy (L2): user markdown may embed <img> tags. An external
+// image loads when the content is viewed and leaks the viewer's IP/User-Agent
+// (tracking pixel) and can mix third-party content into the app. Only
+// same-origin image sources are kept: site-relative paths (including the
+// same-origin attachment endpoints such as /tasks/:id/attachments/:id) and
+// absolute URLs whose origin is the app origin. Protocol-relative URLs
+// (//host/...) are rejected. External *links* are unaffected: a link is not
+// fetched until clicked and opens in a new tab with rel=noopener noreferrer.
+function isSameOriginUrl(src: string | null): boolean {
+  if (!src) return false;
+  if (src.startsWith("//")) return false;
+  const base = globalThis.location?.href;
+  if (!base) return false;
+  try {
+    return new URL(src, base).origin === new URL(base).origin;
+  } catch {
+    return false;
+  }
+}
+
+DOMPurify.addHook("uponSanitizeElement", (node, data) => {
+  if (data.tagName !== "img") return;
+  const src = (node as Element).getAttribute("src");
+  if (!isSameOriginUrl(src)) (node as Element).remove();
+});
 
 // Every rendered markdown link opens in a new tab (T2): the hook runs
 // inside the sanitize pass, so target/rel also end up on kept anchors.
