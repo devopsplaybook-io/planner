@@ -5,6 +5,25 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.120.0] - 2026-12-02
+
+### Changed
+
+- The direct task API now validates its fields on create and update: `title`
+  (non-empty, ≤ 200 chars), `description` (≤ 50,000 chars), `priority`
+  (`high`/`medium`/`low`), `dueDate` (strict `YYYY-MM-DD`, `null`/empty clears
+  it) and `checklist` (≤ 25 items, each text ≤ 200 chars with a boolean `done`).
+  Invalid input answers 400 and persists nothing, mirroring the bounds the
+  dictation-convert path already applies.
+- Task, note and task-template attachment uploads resolve their storage
+  directory from the initialized `Config.DATA_DIR` instead of reading
+  `process.env.DATA_DIR` in each route. Behavior is unchanged for env-based
+  deployments and the config is now the single source of truth.
+- Documented that `convertToPostgresPlaceholders` is not SQL-aware: SQL passed
+  through it must not contain a literal `?`. Behavior unchanged.
+- Cancelling a task now truncates the base title so appending the
+  " [cancelled]" suffix keeps the result within the 200-character title cap.
+
 ## [0.119.0] - 2026-12-02
 
 ### Fixed

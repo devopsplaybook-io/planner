@@ -133,6 +133,8 @@ async function getVisibleTemplate(
 }
 
 export class TaskTemplatesRoutes {
+  constructor(private dataDir: string = "/data") {}
+
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     // ==================== LIST ====================
     fastify.get<{
@@ -582,9 +584,8 @@ export class TaskTemplatesRoutes {
           return res.status(400).send({ error: "No file uploaded" });
         }
 
-        const uploadDir = process.env.DATA_DIR || "/data";
         const attachmentDir = path.join(
-          uploadDir,
+          this.dataDir,
           "attachments",
           "task-templates",
         );

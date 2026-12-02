@@ -1,6 +1,6 @@
 import { FastifyInstance, RequestGenericInterface } from "fastify";
 import { v4 as uuidv4 } from "uuid";
-import { Task, TASK_TRANSPORT_FIELDS } from "../model/Task";
+import { ChecklistItem, Task, TASK_TRANSPORT_FIELDS } from "../model/Task";
 import { Project, ProjectPermission } from "../model/Project";
 import { UserSession } from "../model/UserSession";
 import {
@@ -216,6 +216,135 @@ export function validateLabelList(value: unknown, field = "labels"): string[] {
   return labels;
 }
 
+/** Longest accepted task title. */
+export const MAX_TASK_TITLE_LENGTH = 200;
+/** Longest accepted task description (larger than the dictation action text
+ * because dictation convert can store multi-page transcripts). */
+export const MAX_TASK_DESCRIPTION_LENGTH = 50000;
+/** Hard cap on the number of checklist items per task. */
+export const MAX_TASK_CHECKLIST_ITEMS = 25;
+/** Longest accepted checklist item text. */
+export const MAX_TASK_CHECKLIST_ITEM_LENGTH = 200;
+/** The priorities the web board, calendar and sorting know about. */
+export const TASK_PRIORITIES = ["high", "medium", "low"] as const;
+
+/**
+ * Validates a task title: a non-empty string of at most
+ * MAX_TASK_TITLE_LENGTH characters. Throws an Error with the API's
+ * "Invalid: ..." message shape otherwise. Pure so it can be unit-tested.
+ */
+export function validateTaskTitle(value: unknown): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new Error("Invalid: title (must be a non-empty string)");
+  }
+  if (value.length > MAX_TASK_TITLE_LENGTH) {
+    throw new Error(
+      `Invalid: title (must be at most ${MAX_TASK_TITLE_LENGTH} characters)`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Validates a task description: null/undefined become "" (matching the
+ * stored default), otherwise a string of at most MAX_TASK_DESCRIPTION_LENGTH
+ * characters. Throws an Error with the API's "Invalid: ..." shape otherwise.
+ */
+export function validateTaskDescription(value: unknown): string {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  if (typeof value !== "string") {
+    throw new Error("Invalid: description (must be a string)");
+  }
+  if (value.length > MAX_TASK_DESCRIPTION_LENGTH) {
+    throw new Error(
+      `Invalid: description (must be at most ${MAX_TASK_DESCRIPTION_LENGTH} characters)`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Validates a task priority: absent/empty leaves it unchanged (returns
+ * undefined), otherwise it must be one of TASK_PRIORITIES. Throws an Error
+ * with the API's "Invalid: ..." shape otherwise.
+ */
+export function validateTaskPriority(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (!TASK_PRIORITIES.includes(value as (typeof TASK_PRIORITIES)[number])) {
+    throw new Error(
+      `Invalid: priority (must be one of: ${TASK_PRIORITIES.join(", ")})`,
+    );
+  }
+  return value as string;
+}
+
+/**
+ * Validates a task due date: absent/empty clears it (returns undefined),
+ * otherwise it must be a strict calendar date YYYY-MM-DD (rejects overflow
+ * such as 2026-02-31). Throws an Error with the API's "Invalid: ..." shape
+ * otherwise, so a non-ISO date cannot pollute sort/filter semantics.
+ */
+export function validateTaskDueDate(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new Error("Invalid: dueDate (must be an ISO date, YYYY-MM-DD)");
+  }
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== value
+  ) {
+    throw new Error("Invalid: dueDate (must be an ISO date, YYYY-MM-DD)");
+  }
+  return value;
+}
+
+/**
+ * Validates and normalizes a task checklist payload: an array of at most
+ * MAX_TASK_CHECKLIST_ITEMS items, each a {text, done} object whose text is a
+ * non-empty string of at most MAX_TASK_CHECKLIST_ITEM_LENGTH characters (after
+ * trimming) and whose done flag is a boolean. Extra keys are dropped. Throws
+ * an Error with the API's "Invalid: ..." shape otherwise.
+ */
+export function validateTaskChecklist(value: unknown): ChecklistItem[] {
+  if (!Array.isArray(value)) {
+    throw new Error("Invalid: checklist (must be an array)");
+  }
+  if (value.length > MAX_TASK_CHECKLIST_ITEMS) {
+    throw new Error(
+      `Invalid: checklist (must have at most ${MAX_TASK_CHECKLIST_ITEMS} items)`,
+    );
+  }
+  return value.map((raw) => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("Invalid: checklist (each item must be an object)");
+    }
+    const item = raw as { text?: unknown; done?: unknown };
+    if (typeof item.text !== "string") {
+      throw new Error("Invalid: checklist (item text must be a string)");
+    }
+    const text = item.text.trim();
+    if (!text) {
+      throw new Error("Invalid: checklist (item text must be non-empty)");
+    }
+    if (text.length > MAX_TASK_CHECKLIST_ITEM_LENGTH) {
+      throw new Error(
+        `Invalid: checklist (item text must be at most ${MAX_TASK_CHECKLIST_ITEM_LENGTH} characters)`,
+      );
+    }
+    if (typeof item.done !== "boolean") {
+      throw new Error("Invalid: checklist (item done must be a boolean)");
+    }
+    return { text, done: item.done };
+  });
+}
+
 /**
  * Validates and normalizes an assignee id list payload: an array of
  * non-empty strings, each trimmed and de-duplicated preserving the first
@@ -358,7 +487,10 @@ export async function validateDependencies(
 }
 
 export class TasksRoutes {
-  constructor(private rateLimitImproveMax: number = 30) {}
+  constructor(
+    private rateLimitImproveMax: number = 30,
+    private dataDir: string = "/data",
+  ) {}
 
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     // ==================== LIST ====================
@@ -527,20 +659,42 @@ export class TasksRoutes {
           return res.status(400).send({ error: (error as Error).message });
         }
       }
+      let title: string;
+      let description: string | undefined;
+      let priority: string | undefined;
+      let dueDate: string | undefined;
+      let checklist: ChecklistItem[] | undefined;
+      try {
+        title = validateTaskTitle(req.body.title);
+        if (req.body.description !== undefined) {
+          description = validateTaskDescription(req.body.description);
+        }
+        if (req.body.priority !== undefined) {
+          priority = validateTaskPriority(req.body.priority);
+        }
+        if (req.body.dueDate !== undefined) {
+          dueDate = validateTaskDueDate(req.body.dueDate);
+        }
+        if (req.body.checklist !== undefined && req.body.checklist !== null) {
+          checklist = validateTaskChecklist(req.body.checklist);
+        }
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
 
       const task = new Task();
       task.projectId = req.body.projectId;
-      task.title = req.body.title;
-      task.description = req.body.description || "";
+      task.title = title;
+      task.description = description ?? "";
       task.status = resolveTaskStatus(project, req.body.status);
-      if (req.body.priority) task.priority = req.body.priority;
-      if (req.body.dueDate) task.dueDate = req.body.dueDate;
+      if (priority) task.priority = priority;
+      if (dueDate) task.dueDate = dueDate;
       if (assigneeIds)
         task.assignees = assigneeIds.map((userId) => ({ userId }));
       else if (userSession.userId)
         task.assignees = [{ userId: userSession.userId }];
       if (labels) task.labels = labels;
-      if (req.body.checklist) task.checklist = req.body.checklist;
+      if (checklist) task.checklist = checklist;
       task.dependencies = dependencyIds.map((id) => ({ taskId: id }));
       await TasksDataAdd(task);
       return res.status(201).send(task.toTransportJson());
@@ -690,12 +844,37 @@ export class TasksRoutes {
           .status(403)
           .send({ error: permissionDeniedMessage(required) });
       }
-      if (req.body.title) task.title = req.body.title;
-      if (req.body.description !== undefined)
-        task.description = req.body.description;
-      if (req.body.priority) task.priority = req.body.priority;
-      if (req.body.dueDate !== undefined) task.dueDate = req.body.dueDate;
-      if (req.body.checklist) task.checklist = req.body.checklist;
+      let title: string | undefined;
+      let description: string | undefined;
+      let priority: string | undefined;
+      let dueDate: string | undefined;
+      let checklist: ChecklistItem[] | undefined;
+      try {
+        if (req.body.title !== undefined) {
+          title = validateTaskTitle(req.body.title);
+        }
+        if (req.body.description !== undefined) {
+          description = validateTaskDescription(req.body.description);
+        }
+        if (req.body.priority !== undefined) {
+          priority = validateTaskPriority(req.body.priority);
+        }
+        if (req.body.dueDate !== undefined) {
+          dueDate = validateTaskDueDate(req.body.dueDate);
+        }
+        if (req.body.checklist !== undefined && req.body.checklist !== null) {
+          checklist = validateTaskChecklist(req.body.checklist);
+        }
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
+      if (title !== undefined) task.title = title;
+      if (description !== undefined) task.description = description;
+      if (priority !== undefined) task.priority = priority;
+      if (req.body.dueDate !== undefined) task.dueDate = dueDate;
+      if (req.body.checklist !== undefined && req.body.checklist !== null) {
+        task.checklist = checklist;
+      }
       let movedToProject: Project = null;
       if (req.body.projectId && req.body.projectId !== task.projectId) {
         const project = await ProjectsDataGet(req.body.projectId);
@@ -1119,8 +1298,7 @@ export class TasksRoutes {
           return res.status(400).send({ error: "No file uploaded" });
         }
 
-        const uploadDir = process.env.DATA_DIR || "/data";
-        const attachmentDir = path.join(uploadDir, "attachments", "tasks");
+        const attachmentDir = path.join(this.dataDir, "attachments", "tasks");
         await fs.ensureDir(attachmentDir);
 
         const attachmentId = uuidv4();

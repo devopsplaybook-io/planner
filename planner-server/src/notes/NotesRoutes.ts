@@ -57,6 +57,8 @@ async function getVisibleNote(
 }
 
 export class NotesRoutes {
+  constructor(private dataDir: string = "/data") {}
+
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
     // ==================== LIST ====================
     fastify.get<{
@@ -376,8 +378,7 @@ export class NotesRoutes {
           return res.status(400).send({ error: "No file uploaded" });
         }
 
-        const uploadDir = process.env.DATA_DIR || "/data";
-        const attachmentDir = path.join(uploadDir, "attachments", "notes");
+        const attachmentDir = path.join(this.dataDir, "attachments", "notes");
         await fs.ensureDir(attachmentDir);
 
         const attachmentId = uuidv4();
