@@ -178,10 +178,13 @@ jest.mock("./SttWhisperCpp", () => {
   };
 });
 
+// requireActual returns the real module object that Dictation.ts calls into
+// (a namespace import would be an interop copy, so a spy would miss it).
+const nativeFs = jest.requireActual<typeof import("fs")>("fs");
 const mockAxios = axios as jest.Mocked<typeof axios>;
-const mockReadFile = (fs as any).readFile as jest.Mock;
 const mockRemove = (fs as any).remove as jest.Mock;
 const mockData = jest.requireMock("./DictationData") as any;
+let mockOpenAsBlob: jest.SpyInstance;
 
 import {
   DictationGetInFlightJobId,
@@ -240,7 +243,11 @@ function externalConfig(): Config {
 describe("Dictation pipeline", () => {
   beforeEach(async () => {
     mockData.__reset();
-    mockReadFile.mockResolvedValue(Buffer.from("fake audio"));
+    mockOpenAsBlob = jest
+      .spyOn(nativeFs, "openAsBlob")
+      .mockResolvedValue(
+        new Blob([Buffer.from("fake audio")], { type: "audio/webm" }) as never,
+      );
     mockRemove.mockResolvedValue(undefined);
     mockAxios.post.mockResolvedValue(llmResponse('{"text": "Hi"}') as never);
     await DictationInit(externalConfig());
@@ -368,9 +375,24 @@ describe("Dictation pipeline", () => {
     const form = mockAxios.post.mock.calls[0][1] as FormData;
     expect(form.get("model")).toBe("whisper-test");
     expect(form.get("language")).toBe("en");
+    const file = form.get("file") as Blob;
+    expect(file).toBeInstanceOf(Blob);
+    expect(file.type).toBe("audio/webm");
+    expect(file.size).toBe(10);
+    expect(mockOpenAsBlob).toHaveBeenCalledWith("/tmp/dictation/a1.audio", {
+      type: "audio/webm",
+    });
     expect(mockAxios.post.mock.calls[0][2]).toMatchObject({
       headers: { Authorization: "Bearer stt-key" },
+      timeout: 120000,
     });
+    const sttConfig = mockAxios.post.mock.calls[0][2] as {
+      maxBodyLength: number;
+      maxContentLength: number;
+    };
+    expect(sttConfig.maxBodyLength).toBeGreaterThan(0);
+    expect(sttConfig.maxBodyLength).toBeLessThan(Infinity);
+    expect(sttConfig.maxContentLength).toBeLessThan(Infinity);
     // LLM call shape and length-scaled output budget
     expect(mockAxios.post.mock.calls[1][0]).toBe("https://llm.test/chat");
     expect(mockAxios.post.mock.calls[1][1]).toMatchObject({ max_tokens: 1000 });
@@ -1069,6 +1091,9 @@ describe("Dictation pipeline", () => {
       expect(mockAxios.post.mock.calls[0][0]).toBe(
         "https://stt.test/v1/audio/transcriptions",
       );
+      const form = mockAxios.post.mock.calls[0][1] as FormData;
+      expect(form.get("file")).toBeInstanceOf(Blob);
+      expect(mockOpenAsBlob).toHaveBeenCalledTimes(1);
       expect(mockRemove).not.toHaveBeenCalledWith("/tmp/dictation/x1.audio");
     });
 
@@ -1172,27 +1197,33 @@ describe("Dictation pipeline", () => {
       expect(form.get("language")).toBe("en");
     });
 
-    it("should retry without the prompt when the endpoint rejects it", async () => {
-      mockAxios.post
-        .mockRejectedValueOnce(
-          Object.assign(new Error("bad request"), {
-            response: { status: 400 },
-          }) as never,
-        )
-        .mockResolvedValueOnce(sttResponse("hello") as never);
+    it.each([400, 422])(
+      "should retry without the prompt when the endpoint rejects it with %i",
+      async (status) => {
+        mockAxios.post
+          .mockRejectedValueOnce(
+            Object.assign(new Error("bad request"), {
+              response: { status },
+            }) as never,
+          )
+          .mockResolvedValueOnce(sttResponse("hello") as never);
 
-      const transcript = await DictationTranscribeAudio(
-        "/tmp/dictation/x5.audio",
-        "audio/webm",
-        "en",
-        { prompt: "Vocabulary: Planner." },
-      );
+        const transcript = await DictationTranscribeAudio(
+          "/tmp/dictation/x5.audio",
+          "audio/webm",
+          "en",
+          { prompt: "Vocabulary: Planner." },
+        );
 
-      expect(transcript).toMatchObject({ text: "hello", segments: null });
-      expect(mockAxios.post).toHaveBeenCalledTimes(2);
-      const retried = mockAxios.post.mock.calls[1][1] as FormData;
-      expect(retried.get("prompt")).toBeNull();
-    });
+        expect(transcript).toMatchObject({ text: "hello", segments: null });
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        // The Blob opened from disk is reused, not re-read for the retry
+        expect(mockOpenAsBlob).toHaveBeenCalledTimes(1);
+        const retried = mockAxios.post.mock.calls[1][1] as FormData;
+        expect(retried.get("prompt")).toBeNull();
+        expect(retried.get("file")).toBeInstanceOf(Blob);
+      },
+    );
 
     it("should not retry a failure that is not a prompt rejection", async () => {
       mockAxios.post.mockRejectedValueOnce(
@@ -1207,6 +1238,58 @@ describe("Dictation pipeline", () => {
         }),
       ).rejects.toThrow("upstream down");
       expect(mockAxios.post).toHaveBeenCalledTimes(1);
+      expect(mockAxios.post.mock.calls[0][2]).toMatchObject({
+        timeout: 120000,
+      });
+    });
+
+    it("streams the audio file instead of reading it into memory", async () => {
+      mockAxios.post.mockResolvedValueOnce(sttResponse("hello") as never);
+
+      await DictationTranscribeAudio(
+        "/tmp/dictation/s1.audio",
+        "audio/webm",
+        null,
+      );
+
+      expect(mockOpenAsBlob).toHaveBeenCalledWith("/tmp/dictation/s1.audio", {
+        type: "audio/webm",
+      });
+      const form = mockAxios.post.mock.calls[0][1] as FormData;
+      const file = form.get("file") as Blob;
+      expect(file).toBeInstanceOf(Blob);
+      expect(file.type).toBe("audio/webm");
+    });
+
+    it("rejects an oversized audio file before calling the endpoint", async () => {
+      const cfg = externalConfig();
+      const maxBytes =
+        Math.max(cfg.DICTATION_MAX_UPLOAD_MB, cfg.DICTATION_IMPORT_MAX_MB) *
+        1024 *
+        1024;
+      mockOpenAsBlob.mockResolvedValueOnce({
+        size: maxBytes + 1,
+        type: "audio/webm",
+      } as unknown as Blob);
+
+      await expect(
+        DictationTranscribeAudio("/tmp/dictation/big.audio", "audio/webm", "en"),
+      ).rejects.toThrow(/exceeds the .* MB transcription limit/);
+      expect(mockAxios.post).not.toHaveBeenCalled();
+    });
+
+    it("maps a timeout error unchanged", async () => {
+      mockAxios.post.mockRejectedValueOnce(
+        Object.assign(new Error("timeout of 120000ms exceeded"), {
+          code: "ECONNABORTED",
+        }) as never,
+      );
+
+      await expect(
+        DictationTranscribeAudio("/tmp/dictation/t1.audio", "audio/webm", null),
+      ).rejects.toThrow("timeout of 120000ms exceeded");
+      expect(mockAxios.post).toHaveBeenCalledTimes(1);
+      expect(mockOpenAsBlob).toHaveBeenCalledTimes(1);
     });
 
     it("should ask the polish stage to translate when a target differs", async () => {

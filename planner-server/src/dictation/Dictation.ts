@@ -1,4 +1,5 @@
 import axios from "axios";
+import { openAsBlob } from "fs";
 import { v4 as uuidv4 } from "uuid";
 import * as fs from "fs-extra";
 import * as os from "os";
@@ -1002,15 +1003,26 @@ export async function DictationTranscribeAudio(
   const start = Date.now();
   try {
     const url = `${config.STT_API_URL.replace(/\/+$/, "")}/v1/audio/transcriptions`;
-    const audioBuffer = await fs.readFile(audioFilePath);
+    // A single request can never exceed the largest audio the app accepts:
+    // interactive/voice-comment uploads are bounded by DICTATION_MAX_UPLOAD_MB,
+    // long-form chunks are part of an import bounded by DICTATION_IMPORT_MAX_MB.
+    const maxBytes =
+      Math.max(
+        config.DICTATION_MAX_UPLOAD_MB,
+        config.DICTATION_IMPORT_MAX_MB,
+      ) *
+      1024 *
+      1024;
+    const audioBlob = await openAsBlob(audioFilePath, { type: audioMimeType });
+    if (audioBlob.size > maxBytes) {
+      throw new Error(
+        `STT audio file exceeds the ${maxBytes / (1024 * 1024)} MB transcription limit`,
+      );
+    }
     const postTranscription = async (withPrompt: boolean) => {
       const form = new FormData();
       form.append("model", config.STT_MODEL);
-      form.append(
-        "file",
-        new Blob([audioBuffer], { type: audioMimeType }),
-        "audio",
-      );
+      form.append("file", audioBlob, "audio");
       if (language) {
         form.append("language", language);
       }
@@ -1022,8 +1034,8 @@ export async function DictationTranscribeAudio(
           Authorization: `Bearer ${config.STT_API_KEY}`,
         },
         timeout: 120000,
-        maxBodyLength: Infinity,
-        maxContentLength: Infinity,
+        maxBodyLength: maxBytes + 64 * 1024, // multipart boundary/header headroom
+        maxContentLength: 10 * 1024 * 1024,
       });
     };
     let response;
