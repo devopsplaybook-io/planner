@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.118.0] - 2026-12-02
+
+### Fixed
+
+- Web Push delivery now resolves a subscription endpoint's hostname before every
+  send and blocks it when any resolved address is private, loopback, link-local,
+  multicast or reserved; the connection's own DNS lookup repeats the check, so a
+  rebinding DNS answer cannot reach an internal service. Redirects are never
+  followed (their target is re-validated) and each send has a 10 s socket
+  timeout with a 15 s hard deadline.
+- Subscribing now requires bounded, unpadded base64url `p256dh` (≤ 128 chars) and
+  `auth` (≤ 64 chars) keys; oversized or malformed key material is rejected with
+  400 instead of being stored.
+
 ## [0.117.0] - 2026-12-02
 
 ### Added

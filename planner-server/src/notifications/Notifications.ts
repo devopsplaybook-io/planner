@@ -15,7 +15,10 @@ import {
   NotificationsDataLogSent,
   type PushSubscriptionRecord,
 } from "./NotificationsData";
-import { NotificationsEndpointNormalize } from "./NotificationsEndpoint";
+import {
+  NotificationsEndpointCheckForSend,
+  NotificationsEndpointCreateSendAgent,
+} from "./NotificationsEndpoint";
 
 const logger = console;
 
@@ -24,6 +27,13 @@ export type NotificationKind = "day-before" | "day-of" | "overdue";
 let config: Config;
 let vapidPublicKey = "";
 let vapidPrivateKey = "";
+
+// Socket inactivity timeout handed to web-push, plus a hard wall-clock
+// deadline so a stalled connection cannot delay a reminder run indefinitely.
+const WEB_PUSH_SEND_TIMEOUT_MS = 10_000;
+const WEB_PUSH_SEND_TOTAL_TIMEOUT_MS = 15_000;
+// Refuses connections to non-public addresses at lookup time (anti-rebinding).
+const pushSendAgent = NotificationsEndpointCreateSendAgent();
 
 // ── Public Interface ──────────────────────────────────────────────────────────
 
@@ -549,24 +559,59 @@ async function resolveVapidKeys(): Promise<void> {
   logger.info("[Notifications] Generated new VAPID keys in " + keysFile);
 }
 
+/**
+ * Rejects when `promise` does not settle within `timeoutMs`. The timer is
+ * always cleared so a fast success does not keep the event loop alive.
+ */
+function withTotalTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Push send timed out after ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  });
+}
+
 /** Sends a push payload to one subscription, cleaning it up when expired. */
 async function sendPushToSubscription(
   subscription: PushSubscriptionRecord,
   payload: string,
 ): Promise<void> {
-  // Re-validate before every send: rows written before the endpoint
-  // validation existed (or corrupted afterwards) must never be called
-  if (!NotificationsEndpointNormalize(subscription.endpoint)) {
+  // Re-validate and resolve before every send: rows written before the
+  // validation existed (or corrupted afterwards) must never be called, and a
+  // hostname that now resolves to an internal address must not be contacted.
+  const check = await NotificationsEndpointCheckForSend(subscription.endpoint);
+  if (check.ok === false) {
+    if (check.reason === "unresolved") {
+      // Transient DNS failure: keep the subscription for a later run
+      logger.error(
+        `[Notifications] Skipping push to an unresolved endpoint: ${subscription.endpoint}`,
+      );
+      return;
+    }
     logger.error(
-      "[Notifications] Dropping subscription with an invalid endpoint",
+      "[Notifications] Dropping subscription with a non-public endpoint",
     );
     await NotificationsDataDeleteSubscriptionByEndpoint(subscription.endpoint);
     return;
   }
   try {
-    await webpush.sendNotification(
-      { endpoint: subscription.endpoint, keys: subscription.keys },
-      payload,
+    await withTotalTimeout(
+      webpush.sendNotification(
+        { endpoint: subscription.endpoint, keys: subscription.keys },
+        payload,
+        { agent: pushSendAgent, timeout: WEB_PUSH_SEND_TIMEOUT_MS },
+      ),
+      WEB_PUSH_SEND_TOTAL_TIMEOUT_MS,
     );
   } catch (error) {
     const statusCode = (error as { statusCode?: number })?.statusCode;
@@ -575,6 +620,27 @@ async function sendPushToSubscription(
       await NotificationsDataDeleteSubscriptionByEndpoint(
         subscription.endpoint,
       );
+    }
+    // web-push does not follow redirects and a 3xx is already a send failure:
+    // re-check the target so a redirect to an internal host is never followed.
+    if (statusCode && statusCode >= 300 && statusCode < 400) {
+      const location = (error as { headers?: Record<string, string> }).headers
+        ?.location;
+      if (location) {
+        try {
+          const target = new URL(location, subscription.endpoint).toString();
+          const redirectCheck = await NotificationsEndpointCheckForSend(target);
+          logger.error(
+            `[Notifications] Push redirect not followed (target ${
+              redirectCheck.ok === true
+                ? "public but ignored"
+                : `rejected: ${redirectCheck.reason}`
+            })`,
+          );
+        } catch {
+          logger.error("[Notifications] Push redirect had an unparsable location");
+        }
+      }
     }
     logger.error(
       `[Notifications] Push failed (status=${statusCode || "n/a"}): ${(error as Error).message}`,
