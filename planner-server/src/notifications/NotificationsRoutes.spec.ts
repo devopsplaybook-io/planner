@@ -234,6 +234,26 @@ describe("NotificationsRoutes subscriptions", () => {
     expect(NotificationsDataAddSubscription).not.toHaveBeenCalled();
   });
 
+  it("should reject oversized and non-base64url keys without storing them", async () => {
+    const invalidKeys = [
+      { p256dh: "a".repeat(129), auth: "a".repeat(22) },
+      { p256dh: "a".repeat(87), auth: "a".repeat(65) },
+      { p256dh: "not base64url!", auth: "a".repeat(22) },
+      { p256dh: "p256+dh", auth: "a".repeat(22) },
+      { p256dh: "a".repeat(87), auth: 42 },
+    ];
+    for (const keys of invalidKeys) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/subscriptions",
+        payload: { ...validPayload, keys },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe("Invalid: keys (must be base64url)");
+    }
+    expect(NotificationsDataAddSubscription).not.toHaveBeenCalled();
+  });
+
   it("should store a valid HTTPS endpoint", async () => {
     const res = await app.inject({
       method: "POST",

@@ -23,6 +23,15 @@ jest.mock("node-cron", () => ({
   schedule: jest.fn(),
 }));
 
+jest.mock("dns", () => {
+  const actual = jest.requireActual("dns");
+  return {
+    ...actual,
+    lookup: jest.fn(),
+    promises: { ...actual.promises, lookup: jest.fn() },
+  };
+});
+
 jest.mock("../utils/DbUtils", () => ({
   DbUtilsGetType: jest.fn(() => "sqlite"),
   DbUtilsQuerySQL: jest.fn(async () => []),
@@ -50,6 +59,17 @@ const mockListAssignees = NotificationsDataListAssigneesByTaskIds as jest.Mock;
 const mockLogSent = NotificationsDataLogSent as jest.Mock;
 const mockUsersDataList = UsersDataList as jest.Mock;
 const mockDigestOptIn = UsersDataListNotificationDigestOptIn as jest.Mock;
+const mockDnsPromisesLookup = (
+  jest.requireMock("dns") as { promises: { lookup: jest.Mock } }
+).promises.lookup;
+
+// Every send resolves its endpoint first: default hostnames to a public address
+// so existing tests never touch the network and are not dropped.
+beforeEach(() => {
+  mockDnsPromisesLookup.mockResolvedValue([
+    { address: "93.184.216.34", family: 4 },
+  ]);
+});
 
 // 2026-10-15 10:00 local (after the default 9:00 notification hour)
 const now = new Date(2026, 9, 15, 10, 0);
@@ -278,6 +298,39 @@ describe("NotificationsCheckAndSend endpoint validation", () => {
 
     expect(mockDeleteByEndpoint).toHaveBeenCalledWith(
       "http://127.0.0.1/legacy",
+    );
+    expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
+    expect(webpush.sendNotification.mock.calls[0][0].endpoint).toBe(
+      "https://push.example/u2",
+    );
+  });
+
+  it("should skip a subscription whose hostname resolves to a private address", async () => {
+    const webpush = jest.requireMock("web-push");
+    mockDnsPromisesLookup.mockImplementation(async (hostname: string) =>
+      hostname === "rebind.example"
+        ? [{ address: "127.0.0.1", family: 4 }]
+        : [{ address: "93.184.216.34", family: 4 }],
+    );
+    mockListSubscriptions.mockResolvedValue([
+      {
+        userId: "u1",
+        endpoint: "https://rebind.example/u1",
+        keys: { p256dh: "k", auth: "a" },
+        dateCreated: "2026-10-15T00:00:00.000Z",
+      },
+      {
+        userId: "u2",
+        endpoint: "https://push.example/u2",
+        keys: { p256dh: "k", auth: "a" },
+        dateCreated: "2026-10-15T00:00:00.000Z",
+      },
+    ]);
+
+    await NotificationsCheckAndSend(now);
+
+    expect(mockDeleteByEndpoint).toHaveBeenCalledWith(
+      "https://rebind.example/u1",
     );
     expect(webpush.sendNotification).toHaveBeenCalledTimes(1);
     expect(webpush.sendNotification.mock.calls[0][0].endpoint).toBe(

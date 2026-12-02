@@ -9,7 +9,10 @@ import {
   NotificationsDataAddSubscription,
   NotificationsDataDeleteSubscription,
 } from "./NotificationsData";
-import { NotificationsEndpointNormalize } from "./NotificationsEndpoint";
+import {
+  NotificationsEndpointNormalize,
+  NotificationsSubscriptionKeysNormalize,
+} from "./NotificationsEndpoint";
 
 export class NotificationsRoutes {
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
@@ -55,10 +58,13 @@ export class NotificationsRoutes {
           .status(400)
           .send({ error: "Invalid: endpoint (must be a public HTTPS URL)" });
       }
-      await NotificationsDataAddSubscription(userSession.userId, endpoint, {
-        p256dh: req.body.keys.p256dh,
-        auth: req.body.keys.auth,
-      });
+      const keys = NotificationsSubscriptionKeysNormalize(req.body.keys);
+      if (!keys) {
+        return res
+          .status(400)
+          .send({ error: "Invalid: keys (must be base64url)" });
+      }
+      await NotificationsDataAddSubscription(userSession.userId, endpoint, keys);
       return res.status(201).send({});
     });
 

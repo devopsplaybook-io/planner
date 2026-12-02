@@ -38,6 +38,27 @@ jest.mock("node-cron", () => ({
   schedule: jest.fn(),
 }));
 
+// Sends resolve their endpoint hostname first: keep the fixture subscriptions
+// (https://push.example/...) public without touching the network.
+jest.mock("dns", () => {
+  const actual = jest.requireActual("dns");
+  return {
+    ...actual,
+    lookup: jest.fn(),
+    promises: { ...actual.promises, lookup: jest.fn() },
+  };
+});
+
+const mockDnsPromisesLookup = (
+  jest.requireMock("dns") as { promises: { lookup: jest.Mock } }
+).promises.lookup;
+
+beforeEach(() => {
+  mockDnsPromisesLookup.mockResolvedValue([
+    { address: "93.184.216.34", family: 4 },
+  ]);
+});
+
 const sendNotificationMock = webpush.sendNotification as unknown as jest.Mock;
 
 const dir = path.join(os.tmpdir(), `planner-notifications-${Date.now()}`);
