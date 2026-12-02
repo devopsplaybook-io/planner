@@ -329,6 +329,44 @@ describe("UsersRoutes", () => {
     expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
   });
 
+  // ==================== CURRENT USER ====================
+  it("should return the authenticated identity without minting a token", async () => {
+    const res = await app.inject({
+      method: "GET",
+      url: "/me",
+      headers: { "x-api-key": "pk_x" },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      user: { id: "user-1", name: "User", role: "user" },
+    });
+    expect(res.json().token).toBeUndefined();
+    expect(AuthGenerateJWT).not.toHaveBeenCalled();
+  });
+
+  it("should resolve /me from either credential, not the interactive-only path", async () => {
+    await app.inject({
+      method: "GET",
+      url: "/me",
+      headers: { "x-api-key": "pk_x" },
+    });
+
+    expect(AuthGetUserSession).toHaveBeenCalled();
+    expect(AuthGetInteractiveSession).not.toHaveBeenCalled();
+  });
+
+  it("should answer 401 on /me when unauthenticated", async () => {
+    (AuthGetUserSession as jest.Mock).mockResolvedValue({
+      isAuthenticated: false,
+    });
+
+    const res = await app.inject({ method: "GET", url: "/me" });
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: "Access Denied" });
+  });
+
   // ==================== LIST (Admin) ====================
   it("should answer 401 for the user list without a session", async () => {
     (AuthMustBeAdmin as jest.Mock).mockImplementation(

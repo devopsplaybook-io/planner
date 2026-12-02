@@ -77,7 +77,7 @@ Configuration can be provided via a JSON configuration file (e.g., using a Confi
 | JWT_VALIDITY_DURATION | JWT token validity duration in seconds               | `2592000` (30 days) | Config file or environment variable |
 | TZ                    | Server timezone (IANA name, e.g. `Europe/Paris`)     | `UTC`               | Environment variable                |
 
-Sessions follow the [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md) with one deviation: the token lives 30 days (`JWT_VALIDITY_DURATION` = `2592000`) and this app has **no absolute cap** — `Auth` signs `exp = now + validity` and the config exposes no `JWT_SESSION_MAX_DURATION`. The client reissues the token on startup through `POST /api/users/session`. `Config.spec.ts` pins the literal effective value. An API key authenticates API requests but is never exchanged for a JWT session: `POST /api/users/session` only mints a token for an interactive JWT session or a successful name/password login.
+Sessions follow the [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md) with one deviation: the token lives 30 days (`JWT_VALIDITY_DURATION` = `2592000`) and this app has **no absolute cap** — `Auth` signs `exp = now + validity` and the config exposes no `JWT_SESSION_MAX_DURATION`. The client reissues the token on startup through `POST /api/users/session`. `Config.spec.ts` pins the literal effective value. An API key authenticates API requests but is never exchanged for a JWT session: `POST /api/users/session` only mints a token for an interactive JWT session or a successful name/password login. Clients that only need their identity (API-key agents, scripts) use the read-only `GET /api/users/me`, which resolves the caller from either credential and never mints a token.
 
 > **JWT_KEY is mandatory**: the server refuses to start when `JWT_KEY` is empty or set to the placeholder `"dev"` (unless `DEV_MODE=true`). Generate one with `openssl rand -hex 32` and provide it via a Secret / environment variable. To rotate it, change the value and restart the server: all user sessions are invalidated (API keys are unaffected).
 
@@ -292,6 +292,7 @@ Planner exposes a RESTful API under the `/api/` prefix:
 | POST /api/dictation/import | Upload a long recording for chunked transcription, summary and action items |
 | GET /api/notifications/preferences | Read the notification preferences (`digest`, `dictation`) |
 | PUT /api/notifications/preferences | Update the notification preferences |
+| GET /api/users/me | Identity of the caller (`id`, `name`, `role`) from a JWT session or an API key; never mints a token |
 | GET /api/users/calendar.ics | ICS calendar feed of the authenticated user's visible task due dates (API key required) |
 | GET /api/users/login-codes/capabilities | Login-code availability and timing settings (never cached) |
 | POST /api/users/login-codes | Start a login request; returns the request token and the current code |

@@ -5,6 +5,15 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.117.0] - 2026-12-02
+
+### Added
+
+- `GET /api/users/me` reports the caller's `{id, name, role}` from either an
+  interactive JWT session or an API key, without minting a token. API-key
+  clients (such as the Planner LLM agent) can resolve their own identity again
+  after 0.116.0 stopped `POST /api/users/session` from accepting an API key.
+
 ## [0.116.0] - 2026-12-01
 
 ### Fixed
