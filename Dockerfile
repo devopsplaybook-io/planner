@@ -19,7 +19,8 @@ COPY planner-server planner-server
 
 RUN cd planner-server && \
     npm ci && \
-    npm run build
+    npm run build && \
+    npm prune --omit=dev
 
 COPY planner-web planner-web
 
