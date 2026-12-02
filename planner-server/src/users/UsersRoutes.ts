@@ -189,6 +189,25 @@ export class UsersRoutes {
       return res.status(403).send({ error: "Authentication Failed" });
     });
 
+    // ==================== CURRENT USER ====================
+    // Identity of the caller from either credential (interactive JWT or API
+    // key). Read-only on purpose: unlike POST /session it never mints a
+    // token, so API-key clients (agents, scripts) can learn who they are
+    // without a long-lived key being exchanged for an interactive session.
+    fastify.get("/me", async (req, res) => {
+      const userSession = await AuthGetUserSession(req);
+      if (!userSession.isAuthenticated) {
+        return res.status(401).send({ error: "Access Denied" });
+      }
+      return res.status(200).send({
+        user: {
+          id: userSession.userId,
+          name: userSession.userName,
+          role: userSession.role,
+        },
+      });
+    });
+
     // ==================== LIST USERS (Admin only) ====================
     fastify.get("/", async (req, res) => {
       try {

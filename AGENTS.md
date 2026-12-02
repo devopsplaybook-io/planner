@@ -107,7 +107,9 @@ planner/
 absolute cap**: the custom `Auth` signs `exp = now + validity` and the config
 chain (constructor default, `config.json`, environment) never sets a
 `JWT_SESSION_MAX_DURATION`. The client reissues the session on startup through
-`POST /api/users/session`. Keep this deviation in sync with the
+`POST /api/users/session`. API-key clients (agents, scripts) resolve their
+identity through the read-only `GET /api/users/me`, which accepts either
+credential and never mints a token. Keep this deviation in sync with the
 [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md)
 and the literal assertion in `Config.spec.ts`. This server does not use
 `ConfigBase`, so the common-utils `addConfigField` pitfall does not apply.

@@ -17,6 +17,7 @@
 - [x] A login for an unknown username performs a bcrypt comparison against a fixed dummy hash, so a miss costs the same as a wrong password and response timing does not reveal which usernames exist.
 - [x] Unknown and existing usernames both answer the generic 403 `Authentication Failed`; the failed-login rate limiter is unchanged.
 - [x] `POST /api/users/session` mints a JWT only for an interactive (JWT) session or a successful name/password login; a request authenticated only with `x-api-key` never receives a token (it falls through to the name/password path), so a long-lived API key cannot be exchanged for a fresh session.
+- [x] `GET /api/users/me` reports the caller's `{id, name, role}` from either an interactive JWT session or an API key and never mints a token, so API-key clients (agents, scripts) can resolve their identity without exchanging the key for a session.
 
 ## Login with code
 
@@ -43,4 +44,4 @@
 - [x] Each event's SUMMARY carries `Project path / Task title` (project hierarchy is encoded in the project name); the event UID is stable so calendar clients update events in place.
 - [x] Settings → Profile has a "Calendar feed" section with the subscribe URL in https and webcal variants, copy buttons, and API key regeneration (regenerating invalidates previously subscribed URLs).
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-02_
