@@ -46,12 +46,19 @@ const labelsStore = {
   labels: [],
   fetchAll: vi.fn(async () => undefined),
 };
+interface RecommendationStub {
+  generatedAt: string;
+  analysis: string;
+  recommendations: string;
+  tasks: { id: string; title: string; status: string; priority: string }[];
+}
+
 const recommendationStore = {
   isLlmEnabled: false,
   loading: false,
   generating: false,
   hasRecommendation: false,
-  recommendation: null,
+  recommendation: null as RecommendationStub | null,
   fetchConfig: vi.fn(async () => undefined),
   fetchRecommendation: vi.fn(),
   regenerateRecommendation: vi.fn(),
@@ -107,5 +114,50 @@ describe("Dashboard recently done", () => {
     expect(wrapper.text()).toContain("Recently Done");
     expect(wrapper.text()).toContain("Finished task");
     expect(wrapper.text()).toContain("5 most recent");
+  });
+});
+
+describe("Dashboard recommendation task links", () => {
+  const title = "Fix $& $' $` $$";
+
+  beforeEach(() => {
+    recommendationStore.isLlmEnabled = true;
+    recommendationStore.hasRecommendation = true;
+    recommendationStore.loading = false;
+    recommendationStore.recommendation = {
+      generatedAt: "2026-12-02T00:00:00.000Z",
+      analysis: "See task-1 now.",
+      recommendations: "",
+      tasks: [
+        {
+          id: "task-1",
+          title,
+          status: "To Do",
+          priority: "medium",
+        },
+      ],
+    };
+  });
+
+  afterEach(() => {
+    recommendationStore.isLlmEnabled = false;
+    recommendationStore.hasRecommendation = false;
+    recommendationStore.recommendation = null;
+  });
+
+  it("should keep $ patterns in a task title literal and link it once", async () => {
+    const wrapper = mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+
+    const link = wrapper.find("a.task-badge");
+    expect(link.exists()).toBe(true);
+    expect(link.text()).toBe(title);
+    expect(link.attributes("href")).toBe("/tasks/task-1");
+
+    // The surrounding text must appear exactly once: a string replacement
+    // would let $' duplicate the suffix and $& inject the matched id.
+    const text = wrapper.text();
+    expect(text.split("See").length - 1).toBe(1);
+    expect(text.split("now.").length - 1).toBe(1);
   });
 });
