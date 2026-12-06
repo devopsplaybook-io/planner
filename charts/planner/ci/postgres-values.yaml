@@ -1,0 +1,16 @@
+# Example overlay: external PostgreSQL instead of the default SQLite database.
+# Used by CI (`helm lint -f` / `helm template -f`) and as a starting point for
+# real deployments. The chart provisions no database: create it beforehand.
+existingSecret:
+  name: planner-secrets
+
+database:
+  type: postgres
+  postgres:
+    host: postgres.database.svc.cluster.local
+    port: 5432
+    user: planner
+    database: planner
+    passwordSecret:
+      name: planner-postgres
+      key: password

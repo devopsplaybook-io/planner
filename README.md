@@ -57,6 +57,16 @@ kubectl kustomize . | kubectl apply -f -
 
 > **Note:** To expose the service externally, use an Ingress or a NodePort service.
 
+Alternatively, install the [Helm chart](charts/planner) directly from this
+repository (Git-sourced, not published to a chart repository):
+
+```bash
+helm install planner ./charts/planner --namespace planner
+```
+
+See [`charts/planner/README.md`](charts/planner/README.md) for the values, the
+required `JWT_KEY` Secret and the SQLite/PostgreSQL options.
+
 ## More Deployment Examples
 
 See [`docs/deployments`](docs/deployments) for additional deployment options.

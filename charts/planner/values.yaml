@@ -1,0 +1,225 @@
+# Default values for the Planner Helm chart.
+#
+# This is a Git-sourced chart: consume it directly from the repository with
+# Flux (`GitRepository` + `HelmRelease`) or a plain `helm install`; it is not
+# published to any chart repository or registry.
+#
+# The values below are generic defaults. Environment-specific settings (hosts,
+# time zones, existing volumes, NetworkPolicies, ...) belong in your own
+# overlay values file, not here.
+
+# Number of replicas. Planner assumes a single replica (in-process schedulers,
+# single-file SQLite database) so keep this at 1 unless you use PostgreSQL and
+# really know what you are doing.
+replicaCount: 1
+
+# Number of old ReplicaSets to keep for rollback.
+revisionHistoryLimit: 1
+
+image:
+  # Container image repository (Docker Hub).
+  repository: devopsplaybookio/planner
+  # Image tag. When empty it defaults to the chart's appVersion (the running
+  # application version). A concrete tag is always used; never `latest`.
+  tag: ""
+  # Image pull policy.
+  pullPolicy: IfNotPresent
+
+# Secrets used to pull the image, e.g.
+#   imagePullSecrets:
+#     - name: my-registry-secret
+imagePullSecrets: []
+
+# Override the chart name ("planner") used in resource names.
+nameOverride: ""
+# Override the fully qualified release name used in resource names.
+fullnameOverride: ""
+
+serviceAccount:
+  # Create a dedicated ServiceAccount for the pod.
+  create: false
+  # ServiceAccount name. Defaults to the chart fullname when create is true,
+  # or "default" when create is false.
+  name: ""
+  annotations: {}
+
+# Extra annotations on the pod template.
+podAnnotations: {}
+# Extra labels on the pod template.
+podLabels: {}
+
+# Mount a Kubernetes API token into the pod. Planner does not call the
+# Kubernetes API, so this is disabled by default.
+automountServiceAccountToken: false
+
+# Grace period for pod termination (Planner has no SIGTERM handler; SQLite WAL
+# is crash-safe, so this is only a courtesy to in-flight requests).
+terminationGracePeriodSeconds: 30
+
+# Pod-level security context. Planner runs as the non-root `node` user
+# (UID/GID 1000) and needs the /data volume group-owned by 1000.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+
+# Container-level security context (hardened defaults).
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+# Server time zone (IANA name). Drives task-template schedules, dated instance
+# titles, due-date day boundaries and notification fallbacks.
+timezone: UTC
+
+# Reference to an EXISTING Secret holding the runtime secrets. The chart never
+# renders secret values from these values.
+#
+# The Secret must exist before the pod starts; JWT_KEY is mandatory and the
+# server refuses to start without a strong value. Create it with e.g.:
+#   kubectl create secret generic planner-secrets \
+#     --from-literal=JWT_KEY="$(openssl rand -hex 32)"
+#
+# When `name` is empty it defaults to "<fullname>-secrets".
+existingSecret:
+  name: ""
+  # Secret keys to read. Override these if your Secret uses different keys.
+  keys:
+    # Required: strong private JWT signing key (openssl rand -hex 32).
+    jwtKey: JWT_KEY
+    # Optional: LLM API key for the recommendation/improve features.
+    llmApiKey: LLM_API_KEY
+    # Optional: Speech-to-text API key for hosted dictation.
+    sttApiKey: STT_API_KEY
+
+# Non-secret application configuration rendered into a `config.json` ConfigMap
+# and mounted at /opt/app/planner/config.json. Never put secrets here (use the
+# existing Secret or extraEnvFrom instead).
+#
+# Example:
+#   config:
+#     CORS_POLICY_ORIGIN: "https://planner.example.com"
+#     DICTATION_ENABLED: "true"
+config: {}
+
+# Database configuration. The chart does not provision a database.
+database:
+  # "sqlite" stores the database in /data/database.db (default).
+  # "postgres" connects to an external PostgreSQL server.
+  type: sqlite
+  postgres:
+    host: ""
+    port: 5432
+    user: planner
+    database: planner
+    # Password is read from an existing Secret key (never templated).
+    passwordSecret:
+      name: ""
+      key: DATABASE_POSTGRES_PASSWORD
+
+# Persistence for /data (attachments, dictation audio, whisper models,
+# generated VAPID keys and the SQLite database).
+persistence:
+  # Create a PersistentVolumeClaim.
+  enabled: true
+  # Requested storage size.
+  size: 10Gi
+  # StorageClass name. Empty uses the cluster default (field omitted).
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  # Use an existing PVC instead of creating one (e.g. `planner` when adopting a
+  # previous Kustomize install). The volume is still mounted at /data.
+  existingClaim: ""
+  # Only used when enabled is false (ephemeral, development only).
+  emptyDir: {}
+
+service:
+  type: ClusterIP
+  # The service listens on 8080 and is named after the chart fullname so an
+  # in-cluster consumer can reach it at http://<fullname>:<port>.
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: planner.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Resource requests/limits for the Planner container.
+resources:
+  requests:
+    cpu: 100m
+    memory: 20Mi
+  limits:
+    cpu: "1"
+    memory: 500Mi
+
+# Probes hit the unauthenticated GET /api/status endpoint.
+startupProbe:
+  enabled: true
+  path: /api/status
+  initialDelaySeconds: 0
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 30
+readinessProbe:
+  enabled: true
+  path: /api/status
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+livenessProbe:
+  enabled: true
+  path: /api/status
+  initialDelaySeconds: 15
+  periodSeconds: 20
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# Deployment strategy. Recreate avoids two pods racing over the single RWO
+# PersistentVolumeClaim (at the cost of a short outage on every change).
+strategy:
+  type: Recreate
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Extra environment variables (list of env entries) and envFrom sources.
+extraEnv: []
+extraEnvFrom: []
+
+# Extra sidecar containers appended to the pod.
+extraContainers: []
+# Extra init containers prepended to the pod.
+extraInitContainers: []
+# Extra volumes and volume mounts.
+extraVolumes: []
+extraVolumeMounts: []
+
+# Optional NetworkPolicy. Disabled by default because the GitOps repository
+# owns network policies. When enabled with empty rule lists it denies all
+# traffic (the safe default).
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress: []
+
+# Optional PodDisruptionBudget. Disabled by default.
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1

@@ -1,0 +1,31 @@
+Planner has been deployed.
+
+Release:    {{ .Release.Name }}
+Namespace:  {{ .Release.Namespace }}
+Chart:      {{ .Chart.Name }}-{{ .Chart.Version }} (app {{ .Chart.AppVersion }})
+
+In-cluster URL:
+  http://{{ include "planner.fullname" . }}:{{ .Values.service.port }}
+
+Secret:
+  The deployment reads runtime secrets from the Secret
+  "{{ include "planner.secretName" . }}".
+  The Secret must exist and contain a strong JWT_KEY, otherwise the server
+  refuses to start. Generate one with:
+    openssl rand -hex 32
+  Optional keys: {{ .Values.existingSecret.keys.llmApiKey }} (LLM),
+  {{ .Values.existingSecret.keys.sttApiKey }} (speech-to-text).
+
+Database:
+  {{- if eq .Values.database.type "postgres" }}
+  PostgreSQL at {{ .Values.database.postgres.host }}:{{ .Values.database.postgres.port }}/{{ .Values.database.postgres.database }}
+  {{- else }}
+  SQLite ({{ include "planner.fullname" . }} volume, mounted at /data)
+  {{- end }}
+
+{{- if not .Values.ingress.enabled }}
+
+The Service is {{ .Values.service.type }}. Enable `ingress.enabled` or use
+`kubectl port-forward` to reach it from outside the cluster:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "planner.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+{{- end }}

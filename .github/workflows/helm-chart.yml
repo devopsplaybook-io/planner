@@ -1,0 +1,51 @@
+name: Helm Chart
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "charts/planner/**"
+      - ".github/workflows/helm-chart.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "charts/planner/**"
+      - ".github/workflows/helm-chart.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: helm-chart-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-template-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+
+      - name: helm lint (default + postgres)
+        run: |
+          helm lint charts/planner
+          helm lint charts/planner -f charts/planner/ci/postgres-values.yaml
+
+      - name: helm template (sqlite default)
+        run: helm template planner charts/planner --namespace planner > /tmp/sqlite.yaml
+
+      - name: helm template (postgres)
+        run: helm template planner charts/planner --namespace planner -f charts/planner/ci/postgres-values.yaml > /tmp/postgres.yaml
+
+      - name: helm template (all optional resources)
+        run: helm template planner charts/planner --namespace planner -f charts/planner/ci/full-values.yaml > /tmp/full.yaml
+
+      - name: Install kubeconform
+        run: curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /tmp kubeconform
+
+      - name: kubeconform validate
+        run: |
+          for f in /tmp/sqlite.yaml /tmp/postgres.yaml /tmp/full.yaml; do
+            /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 "$f"
+          done
