@@ -1,0 +1,201 @@
+# Planner LLM Agent — optional subchart of the Planner Helm chart.
+#
+# SECURITY / TRUST MODEL: the agent is designed to run trusted tasks with broad
+# credentials, not to sandbox untrusted work. Anyone able to create or assign a
+# task to the agent's Planner user (AGENT_NAME) can execute arbitrary commands
+# in the container and read every secret injected into it. Use a dedicated
+# Planner user, restrict its projects and assignee list, restrict egress, and
+# run one agent per container. See the parent chart README ("Planner LLM
+# Agent (optional subchart)").
+#
+# Disabled by default: enabling it before the Planner user and its API key
+# exist makes the pod crash-loop. Follow the two-phase runbook in the parent
+# chart README. NEVER put secret values in this file.
+enabled: false
+
+image:
+  repository: devopsplaybookio/planner-llm-agent
+  # Image tag. When empty it defaults to the subchart appVersion (the agent
+  # image version). A concrete tag is always used; never `latest`.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Secrets used to pull the image, e.g.
+#   imagePullSecrets:
+#     - name: my-registry-secret
+imagePullSecrets: []
+
+# Override the chart name ("planner-llm-agent") used in resource names.
+nameOverride: ""
+# Override the fully qualified release name used in resource names.
+fullnameOverride: ""
+
+# A single agent identity backed by a single ReadWriteOnce volume: do not
+# scale this above 1.
+replicaCount: 1
+# Number of old ReplicaSets to keep for rollback.
+revisionHistoryLimit: 1
+
+planner:
+  # In-cluster Planner API URL. Empty renders http://<release>[-planner]:8080,
+  # mirroring the parent chart Service for the default release name. Set it
+  # explicitly when the parent release overrides name/fullname or the service
+  # port.
+  url: ""
+  # Existing Secret holding the API key (required when enabled). When `name`
+  # is empty the `existingSecret.name` below is used. Never set the key value
+  # here.
+  apiKeySecret:
+    name: ""
+    key: PLANNER_API_KEY
+
+# Optional Git/GitHub/CLI credentials, read with `optional: true` so the pod
+# starts when they are absent. When `name` is empty the same Secret as the
+# Planner API key is used. Only the key NAMES are configured here; never put
+# secret values in this file.
+existingSecret:
+  name: ""
+  keys:
+    githubToken: GITHUB_TOKEN
+    githubTokens: GITHUB_TOKENS
+    gitSshPrivateKey: GIT_SSH_PRIVATE_KEY
+    gitGpgPrivateKey: GIT_GPG_PRIVATE_KEY
+    gitGpgPassphrase: GIT_GPG_PASSPHRASE
+    qoderPersonalAccessToken: QODER_PERSONAL_ACCESS_TOKEN
+    anthropicApiKey: ANTHROPIC_API_KEY
+    claudeCodeOauthToken: CLAUDE_CODE_OAUTH_TOKEN
+    openaiApiKey: OPENAI_API_KEY
+    geminiApiKey: GEMINI_API_KEY
+
+agent:
+  # AGENT_NAME: the Planner user the agent authenticates as. Create it (and its
+  # API key) in the Planner UI before enabling the agent.
+  name: planner-llm-agent
+  # AGENT_ACTIONS_FILE: path of the actions YAML. Its directory is where the
+  # actions ConfigMap is mounted, and its basename must equal actions.configMapKey.
+  actionsFile: /etc/planner/llm-agent.yaml
+  # Optional AGENT_CONFIG_REPOSITORY (Git URL of an agent config repository).
+  configRepository: ""
+  # Optional AGENT_CONFIG_FOLDER (sub-folder of the config repository).
+  configFolder: ""
+
+actions:
+  # Reuse a pre-created ConfigMap (e.g. the production planner-llm-agent-config);
+  # it must contain `configMapKey` and live in the release namespace. Takes
+  # precedence over an inline `yaml`.
+  existingConfigMap: ""
+  # ConfigMap key of the actions file; must equal the basename of agent.actionsFile.
+  configMapKey: llm-agent.yaml
+  # Inline actions YAML rendered into a ConfigMap (used only when
+  # existingConfigMap is empty; required in that case when enabled).
+  yaml: ""
+
+# Extra annotations/labels on the pod template.
+podAnnotations: {}
+podLabels: {}
+
+# Pod-level security context. The agent image runs as the non-root user
+# UID/GID 10001; fsGroup makes the /data volume writable by that group.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+
+# Container-level security context (hardened defaults).
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+  # readOnlyRootFilesystem intentionally not set: the coding-agent CLIs and
+  # Git tooling write caches/config/clones under $HOME and /tmp.
+
+# The agent traps SIGTERM and terminates the CLI process groups of running
+# tasks (~10s grace, then exit): 30s is enough for a clean stop.
+terminationGracePeriodSeconds: 30
+
+# Heartbeat probes on /data/heartbeat (refreshed every 30s by the agent).
+# The startup probe only waits for the first heartbeat; readiness tolerates
+# 120s of staleness, liveness 300s. Postgres-style values kept per probe.
+startupProbe:
+  enabled: true
+  periodSeconds: 10
+  failureThreshold: 60
+readinessProbe:
+  enabled: true
+  periodSeconds: 10
+  failureThreshold: 12
+livenessProbe:
+  enabled: true
+  periodSeconds: 30
+  failureThreshold: 10
+
+# Size the limit for the agent plus ceil(TASK_MAX_PARALLEL) CLI processes
+# (one Node CLI per task). Raise the limits to run more than one at a time.
+resources:
+  requests:
+    cpu: 100m
+    memory: 100Mi
+  limits:
+    cpu: "1"
+    memory: 2Gi
+
+# /data stores task docs and work clones.
+persistence:
+  # Create a PersistentVolumeClaim.
+  enabled: true
+  # Requested storage size.
+  size: 50Gi
+  # StorageClass name. Empty uses the cluster default (field omitted).
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  # Use an existing PVC instead of creating one. Data survives disabling the
+  # subchart; without this the chart-created PVC is deleted on disable.
+  existingClaim: ""
+  # Only used when enabled is false (ephemeral, development only).
+  emptyDir: {}
+
+# RollingUpdate with maxSurge 0 / maxUnavailable 1: never two pods on the
+# ReadWriteOnce volume at the same time.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
+serviceAccount:
+  # Create a dedicated ServiceAccount for the pod.
+  create: false
+  # ServiceAccount name. Defaults to the chart fullname when create is true,
+  # or "default" when create is false.
+  name: ""
+  annotations: {}
+
+rbac:
+  # WARNING: enabling this binds a ClusterRole to the agent ServiceAccount.
+  # With the default cluster-admin, every task (and therefore every task
+  # author) gets full control of the cluster. Enable only for a trusted,
+  # single-tenant agent; prefer a minimal ClusterRole. When enabled,
+  # automountServiceAccountToken is forced on so kubectl works.
+  create: false
+  clusterRole: cluster-admin
+
+# Mount a Kubernetes API token into the pod when API access is enabled (the
+# agent runs kubectl for GitOps tasks). Off by default; forced on by rbac.create.
+automountServiceAccountToken: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Extra environment variables (list of env entries) and envFrom sources.
+extraEnv: []
+extraEnvFrom: []
+# Extra volumes and volume mounts.
+extraVolumes: []
+extraVolumeMounts: []

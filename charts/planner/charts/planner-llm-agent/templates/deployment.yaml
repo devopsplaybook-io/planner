@@ -1,0 +1,198 @@
+{{- if .Values.enabled }}
+{{- if and (not .Values.actions.existingConfigMap) (not .Values.actions.yaml) }}
+{{- fail "planner-llm-agent: set actions.existingConfigMap or actions.yaml" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "planner-llm-agent.fullname" . }}
+  labels:
+    {{- include "planner-llm-agent.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  strategy:
+    {{- toYaml .Values.strategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "planner-llm-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "planner-llm-agent.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "planner-llm-agent.serviceAccountName" . }}
+      automountServiceAccountToken: {{ or .Values.rbac.create .Values.automountServiceAccountToken }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: planner-llm-agent
+          image: {{ include "planner-llm-agent.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: AGENT_NAME
+              value: {{ .Values.agent.name | quote }}
+            - name: AGENT_ACTIONS_FILE
+              value: {{ .Values.agent.actionsFile | quote }}
+            - name: PLANNER_URL
+              value: {{ include "planner-llm-agent.plannerUrl" . | quote }}
+            - name: PLANNER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "planner-llm-agent.apiSecretName" . }}
+                  key: {{ .Values.planner.apiKeySecret.key }}
+            {{- $optionalSecretName := include "planner-llm-agent.optionalSecretName" . }}
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.githubToken }}
+                  optional: true
+            - name: GITHUB_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.githubTokens }}
+                  optional: true
+            - name: GIT_SSH_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.gitSshPrivateKey }}
+                  optional: true
+            - name: GIT_GPG_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.gitGpgPrivateKey }}
+                  optional: true
+            - name: GIT_GPG_PASSPHRASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.gitGpgPassphrase }}
+                  optional: true
+            - name: QODER_PERSONAL_ACCESS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.qoderPersonalAccessToken }}
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.anthropicApiKey }}
+                  optional: true
+            - name: CLAUDE_CODE_OAUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.claudeCodeOauthToken }}
+                  optional: true
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.openaiApiKey }}
+                  optional: true
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $optionalSecretName }}
+                  key: {{ .Values.existingSecret.keys.geminiApiKey }}
+                  optional: true
+            {{- with .Values.agent.configRepository }}
+            - name: AGENT_CONFIG_REPOSITORY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.agent.configFolder }}
+            - name: AGENT_CONFIG_FOLDER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.startupProbe.enabled }}
+          startupProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test -f /data/heartbeat"]
+            periodSeconds: {{ .Values.startupProbe.periodSeconds }}
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
+          {{- end }}
+          {{- if .Values.readinessProbe.enabled }}
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /data/heartbeat 2>/dev/null || echo 0) )) -lt 120"]
+            periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
+          {{- end }}
+          {{- if .Values.livenessProbe.enabled }}
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "test $(( $(date +%s) - $(stat -c %Y /data/heartbeat 2>/dev/null || echo 0) )) -lt 300"]
+            periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
+            failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # Mounted as a directory (no subPath): Kubernetes only propagates
+            # ConfigMap updates to directory-mounted volumes, so the agent
+            # hot-reloads the actions file without a restart.
+            - name: actions
+              mountPath: {{ dir .Values.agent.actionsFile }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim }}
+          {{- else if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "planner-llm-agent.fullname" . }}
+          {{- else }}
+          emptyDir:
+            {{- toYaml .Values.persistence.emptyDir | nindent 12 }}
+          {{- end }}
+        - name: actions
+          configMap:
+            name: {{ include "planner-llm-agent.actionsConfigMapName" . }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}

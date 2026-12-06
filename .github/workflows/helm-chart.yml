@@ -32,6 +32,15 @@ jobs:
           helm lint charts/planner
           helm lint charts/planner -f charts/planner/ci/postgres-values.yaml
 
+      - name: helm lint (agent enabled)
+        run: helm lint charts/planner -f charts/planner/ci/agent-values.yaml
+
+      - name: helm dependency build (offline, vendored)
+        run: helm dependency build charts/planner
+
+      - name: helm package
+        run: helm package charts/planner --destination /tmp/chart
+
       - name: helm template (sqlite default)
         run: helm template planner charts/planner --namespace planner > /tmp/sqlite.yaml
 
@@ -41,11 +50,44 @@ jobs:
       - name: helm template (all optional resources)
         run: helm template planner charts/planner --namespace planner -f charts/planner/ci/full-values.yaml > /tmp/full.yaml
 
+      - name: helm template (agent disabled)
+        run: helm template planner charts/planner --namespace planner > /tmp/disabled.yaml
+
+      - name: helm template (agent enabled)
+        run: helm template planner charts/planner --namespace planner -f charts/planner/ci/agent-values.yaml > /tmp/agent.yaml
+
+      - name: assert agent renders only when enabled
+        run: |
+          set -euo pipefail
+
+          # disabled: zero agent resources (the parent resources still render)
+          test -z "$(yq ea 'select((.metadata.name // "") | test("^planner-planner-llm-agent")) | .kind' /tmp/disabled.yaml)"
+
+          # enabled: Deployment, actions ConfigMap, ServiceAccount and ClusterRoleBinding render
+          test "$(yq ea 'select(.kind == "Deployment" and .metadata.name == "planner-planner-llm-agent") | .kind' /tmp/agent.yaml)" = "Deployment"
+          test "$(yq ea 'select(.kind == "ConfigMap" and .metadata.name == "planner-planner-llm-agent-actions") | .kind' /tmp/agent.yaml)" = "ConfigMap"
+          test -n "$(yq ea 'select(.kind == "ServiceAccount") | .kind' /tmp/agent.yaml)"
+          test -n "$(yq ea 'select(.kind == "ClusterRoleBinding") | .kind' /tmp/agent.yaml)"
+
+          # hardening/wiring acceptance criteria (UID/GID are pod-level)
+          D='select(.kind == "Deployment" and .metadata.name == "planner-planner-llm-agent")'
+          test "$(yq ea "$D | .spec.template.spec.securityContext.runAsUser" /tmp/agent.yaml)" = "10001"
+          test "$(yq ea "$D | .spec.template.spec.securityContext.runAsGroup" /tmp/agent.yaml)" = "10001"
+          test "$(yq ea "$D | .spec.template.spec.securityContext.fsGroup" /tmp/agent.yaml)" = "10001"
+          test "$(yq ea "$D | .spec.strategy.rollingUpdate.maxSurge" /tmp/agent.yaml)" = "0"
+          test "$(yq ea "$D | .spec.strategy.rollingUpdate.maxUnavailable" /tmp/agent.yaml)" = "1"
+          test "$(yq ea "$D | .spec.template.spec.terminationGracePeriodSeconds" /tmp/agent.yaml)" = "30"
+          test "$(yq ea 'select(.kind == "PersistentVolumeClaim" and .metadata.name == "planner-planner-llm-agent") | .spec.resources.requests.storage' /tmp/agent.yaml)" = "50Gi"
+          test "$(yq ea "$D | .spec.template.spec.containers[0].env[] | select(.name == \"AGENT_ACTIONS_FILE\") | .value" /tmp/agent.yaml)" = "/etc/planner/llm-agent.yaml"
+          test "$(yq ea "$D | .spec.template.spec.containers[0].env[] | select(.name == \"PLANNER_API_KEY\") | .valueFrom.secretKeyRef.name" /tmp/agent.yaml)" = "planner-llm-agent"
+          test "$(yq ea "$D | .spec.template.spec.containers[0].volumeMounts[] | select(.mountPath == \"/etc/planner\") | has(\"subPath\") | not" /tmp/agent.yaml)" = "true"
+          test "$(grep -c '/data/heartbeat' /tmp/agent.yaml)" -ge 3
+
       - name: Install kubeconform
         run: curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /tmp kubeconform
 
       - name: kubeconform validate
         run: |
-          for f in /tmp/sqlite.yaml /tmp/postgres.yaml /tmp/full.yaml; do
+          for f in /tmp/sqlite.yaml /tmp/postgres.yaml /tmp/full.yaml /tmp/agent.yaml; do
             /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 "$f"
           done

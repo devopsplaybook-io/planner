@@ -1,0 +1,10 @@
+apiVersion: v2
+name: planner-llm-agent
+description: Optional Planner LLM Agent (autonomous task worker) deployed with the Planner chart
+type: application
+version: 0.1.0
+appVersion: "0.47.0"
+license: MIT
+home: https://github.com/devopsplaybook-io/planner-llm-agent
+sources:
+  - https://github.com/devopsplaybook-io/planner-llm-agent

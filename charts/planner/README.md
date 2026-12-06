@@ -6,8 +6,9 @@ and project management application served by a single all-in-one container
 exposes a health endpoint at `GET /api/status` and runs as the non-root
 `node` user (UID/GID 1000). A persistent `/data` volume is required.
 
-This chart covers the **core Planner application** only. The Planner LLM Agent
-is packaged separately.
+This chart covers the **core Planner application** and can optionally deploy
+the [Planner LLM Agent](#planner-llm-agent-optional-subchart) as a vendored
+subchart. The agent is **disabled by default**.
 
 ## Distribution
 
@@ -335,6 +336,187 @@ The chart `version` is independent of the application version. Chart
 `appVersion` tracks the application version in the repository's root
 `package.json`, and `image.tag` defaults to it. Adding or updating the chart
 does not itself bump the application version.
+
+## Planner LLM Agent (optional subchart)
+
+The [Planner LLM Agent](https://github.com/devopsplaybook-io/planner-llm-agent)
+is an autonomous task worker: it polls Planner for assigned tasks and runs a
+coding-agent CLI to execute them. It is bundled here as a **vendored subchart**
+(`charts/planner/charts/planner-llm-agent/`, committed, no remote `repository:`)
+so the parent chart builds and installs offline from a Git checkout.
+
+The agent is **disabled by default** (`planner-llm-agent.enabled: false`); when
+disabled it renders **zero** resources (no Deployment, PVC, ConfigMap,
+ServiceAccount or RBAC). Enabling it before its Planner user and API key exist
+makes the pod crash-loop — follow the two-phase runbook below.
+
+### Security and trust model
+
+**The agent is designed to run trusted tasks with broad credentials, not to
+sandbox untrusted work.** Anyone able to create or assign a task to the agent's
+Planner user (`AGENT_NAME`) can execute arbitrary commands in the agent
+container with the agent's credentials, and read every secret injected into it
+(`PLANNER_API_KEY`, the Git/GitHub tokens, the SSH/GPG keys and the CLI API
+keys). Operate it accordingly:
+
+- use a dedicated Planner user and restrict its projects, visibility and
+  assignee list;
+- treat every task author as trusted as the agent itself;
+- restrict network egress (the GitOps repository owns NetworkPolicies);
+- run **one** agent per container and never scale it (single identity, single
+  `ReadWriteOnce` volume);
+- prefer a minimal ClusterRole over `cluster-admin` (see [RBAC](#rbac)).
+
+### Two-phase runbook
+
+**Phase 1 — install with the agent disabled.**
+
+```bash
+# Install/upgrade the core chart with the agent disabled (the default).
+helm upgrade --install planner ./charts/planner -n planner -f my-values.yaml
+```
+
+Then, in Planner **Admin → Users**, create the user the agent authenticates as
+(`AGENT_NAME`, default `planner-llm-agent`) and generate its API key. Create the
+Secret holding the API key (and any optional Git/GitHub/CLI credentials) in the
+release namespace:
+
+```bash
+kubectl -n planner create secret generic planner-llm-agent \
+  --from-literal=PLANNER_API_KEY="<api key from Planner>" \
+  --from-literal=GITHUB_TOKEN="<optional>" \
+  --from-literal=QODER_PERSONAL_ACCESS_TOKEN="<optional>" \
+  # ... QODER/ANTHROPIC/OPENAI/GEMINI keys, GIT_SSH_PRIVATE_KEY, ...
+```
+
+Create the actions file, either as a pre-created ConfigMap (for example the
+current production `planner-llm-agent-config`) or inline via `actions.yaml`
+(see [Actions configuration](#actions-configuration)).
+
+**Phase 2 — enable the agent.**
+
+```bash
+helm upgrade planner ./charts/planner -n planner -f my-values.yaml \
+  --set planner-llm-agent.enabled=true
+```
+
+The pod starts once it can authenticate with Planner; the heartbeat probes gate
+the rollout, so readiness only flips when the agent is actually polling.
+
+### Actions configuration
+
+The agent reads its actions YAML from `agent.actionsFile`
+(`AGENT_ACTIONS_FILE`, default `/etc/planner/llm-agent.yaml`). Two modes:
+
+- `actions.existingConfigMap` — reuse a pre-created ConfigMap (it must contain
+  `actions.configMapKey` and live in the release namespace). Takes precedence
+  over an inline file.
+- `actions.yaml` — inline actions YAML rendered into a ConfigMap named
+  `<fullname>-actions`. Required when `existingConfigMap` is empty.
+
+The ConfigMap is mounted **as a directory** at `dir(agent.actionsFile)`
+(`/etc/planner`), **not** via `subPath`: Kubernetes only propagates ConfigMap
+updates to directory-mounted volumes, so the agent hot-reloads an edited actions
+file without a restart. `actions.configMapKey` must equal the basename of
+`agent.actionsFile`.
+
+### RBAC
+
+**Disabled by default.** When `rbac.create: true` the subchart creates a
+`ClusterRoleBinding` binding `rbac.clusterRole` (default `cluster-admin`) to the
+agent ServiceAccount, and forces `automountServiceAccountToken: true` so
+`kubectl` works.
+
+> **WARNING:** with the default `cluster-admin`, every task — and therefore every
+> task author — gets full control of the cluster. Enable RBAC only for a
+> trusted, single-tenant agent, and prefer a **minimal ClusterRole** limited to
+> the resources and namespaces the agent actually manages. Keep it disabled
+> whenever the agent does not run `kubectl`.
+
+### Values
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `planner-llm-agent.enabled` | bool | `false` | Deploy the agent. Enable only after phase 1. |
+| `planner-llm-agent.image.repository` | string | `devopsplaybookio/planner-llm-agent` | Agent image repository. |
+| `planner-llm-agent.image.tag` | string | `""` | Image tag; defaults to the subchart `appVersion` (`0.47.0`). Never `latest`. |
+| `planner-llm-agent.image.pullPolicy` | string | `IfNotPresent` | Image pull policy. |
+| `planner-llm-agent.imagePullSecrets` | list | `[]` | Pod image pull secrets. |
+| `planner-llm-agent.nameOverride` | string | `""` | Override the chart name in resource names. |
+| `planner-llm-agent.fullnameOverride` | string | `""` | Override the full release name in resource names. |
+| `planner-llm-agent.replicaCount` | int | `1` | Replicas. Do not scale (single identity/RWO volume). |
+| `planner-llm-agent.revisionHistoryLimit` | int | `1` | Old ReplicaSets kept for rollback. |
+| `planner-llm-agent.planner.url` | string | `""` | Planner API URL. Empty renders `http://<release>[-planner]:8080`. |
+| `planner-llm-agent.planner.apiKeySecret.name` | string | `""` | Secret with `PLANNER_API_KEY` (falls back to `existingSecret.name`). |
+| `planner-llm-agent.planner.apiKeySecret.key` | string | `PLANNER_API_KEY` | Secret key of the API key. |
+| `planner-llm-agent.existingSecret.name` | string | `""` | Secret with optional credentials (defaults to the API key Secret). |
+| `planner-llm-agent.existingSecret.keys.*` | string | see `values.yaml` | Secret key names for the optional credentials. |
+| `planner-llm-agent.agent.name` | string | `planner-llm-agent` | `AGENT_NAME`: the Planner user it authenticates as. |
+| `planner-llm-agent.agent.actionsFile` | string | `/etc/planner/llm-agent.yaml` | `AGENT_ACTIONS_FILE`. |
+| `planner-llm-agent.agent.configRepository` | string | `""` | Optional `AGENT_CONFIG_REPOSITORY`. |
+| `planner-llm-agent.agent.configFolder` | string | `""` | Optional `AGENT_CONFIG_FOLDER`. |
+| `planner-llm-agent.actions.existingConfigMap` | string | `""` | Reuse a pre-created actions ConfigMap. |
+| `planner-llm-agent.actions.configMapKey` | string | `llm-agent.yaml` | ConfigMap key (basename of `agent.actionsFile`). |
+| `planner-llm-agent.actions.yaml` | string | `""` | Inline actions YAML rendered into a ConfigMap. |
+| `planner-llm-agent.podAnnotations` | object | `{}` | Extra pod annotations. |
+| `planner-llm-agent.podLabels` | object | `{}` | Extra pod labels. |
+| `planner-llm-agent.podSecurityContext` | object | UID/GID/fsGroup `10001` | Pod security context. |
+| `planner-llm-agent.securityContext` | object | hardened | Container security context (drop ALL, seccomp). |
+| `planner-llm-agent.terminationGracePeriodSeconds` | int | `30` | SIGTERM grace for running task CLIs. |
+| `planner-llm-agent.startupProbe` | object | enabled, 10s/60 | Waits for the first `/data/heartbeat`. |
+| `planner-llm-agent.readinessProbe` | object | enabled, 10s/12 | Fails when the heartbeat is >120s stale. |
+| `planner-llm-agent.livenessProbe` | object | enabled, 30s/10 | Fails when the heartbeat is >300s stale. |
+| `planner-llm-agent.resources` | object | requests `100m`/`100Mi`, limits `1`/`2Gi` | Container resources. |
+| `planner-llm-agent.persistence.enabled` | bool | `true` | Create a PVC for `/data`. |
+| `planner-llm-agent.persistence.size` | string | `50Gi` | Requested storage size. |
+| `planner-llm-agent.persistence.storageClass` | string | `""` | StorageClass (empty = cluster default). |
+| `planner-llm-agent.persistence.accessModes` | list | `[ReadWriteOnce]` | PVC access modes. |
+| `planner-llm-agent.persistence.existingClaim` | string | `""` | Use an existing PVC (data survives disabling). |
+| `planner-llm-agent.persistence.emptyDir` | object | `{}` | Used only when `persistence.enabled=false`. |
+| `planner-llm-agent.strategy` | object | `RollingUpdate`, `maxSurge 0`/`maxUnavailable 1` | Deployment strategy. |
+| `planner-llm-agent.serviceAccount.create` | bool | `false` | Create a dedicated ServiceAccount. |
+| `planner-llm-agent.serviceAccount.name` | string | `""` | ServiceAccount name. |
+| `planner-llm-agent.serviceAccount.annotations` | object | `{}` | ServiceAccount annotations. |
+| `planner-llm-agent.rbac.create` | bool | `false` | Create a ClusterRoleBinding (**cluster-admin warning**). |
+| `planner-llm-agent.rbac.clusterRole` | string | `cluster-admin` | ClusterRole to bind. |
+| `planner-llm-agent.automountServiceAccountToken` | bool | `false` | Mount an API token (forced on by `rbac.create`). |
+| `planner-llm-agent.nodeSelector` | object | `{}` | Pod node selector. |
+| `planner-llm-agent.tolerations` | list | `[]` | Pod tolerations. |
+| `planner-llm-agent.affinity` | object | `{}` | Pod affinity. |
+| `planner-llm-agent.extraEnv` | list | `[]` | Extra environment variables. |
+| `planner-llm-agent.extraEnvFrom` | list | `[]` | Extra `envFrom` sources. |
+| `planner-llm-agent.extraVolumes` | list | `[]` | Extra volumes. |
+| `planner-llm-agent.extraVolumeMounts` | list | `[]` | Extra volume mounts. |
+
+Size `resources.limits` for the agent **plus** `ceil(TASK_MAX_PARALLEL)` CLI
+processes (each running task is one coding-agent CLI; the Qoder CLI needs a large
+Node heap). The default `2Gi` fits one CLI process; raise it to run more in
+parallel. `/data` holds task documents and work clones (50Gi default).
+
+### Rollout and rollback
+
+- `strategy: RollingUpdate` with `maxSurge: 0` / `maxUnavailable: 1` gives a
+  `Recreate`-like guarantee: the old pod is stopped before the new one starts,
+  so two pods never contend for the single `ReadWriteOnce` volume.
+- Disabling the subchart removes the agent resources. The **chart-created PVC is
+  then deleted**; to keep task documents and work clones, pre-create a PVC and
+  set `persistence.existingClaim` before enabling the agent.
+- The actions ConfigMap is directory-mounted, so an actions-file edit hot-reloads
+  without restarting the pod.
+
+### Adopting an existing agent
+
+The subchart deploys in the **Planner release namespace**. An agent running in a
+separate namespace (like the reference Kustomize install) cannot be adopted in
+place — a cross-namespace PVC/ConfigMap reference is impossible. Migrating it
+into the Planner release namespace needs a maintenance window to copy the 50Gi
+`/data` volume. This chart does not migrate any existing agent.
+
+### Distribution
+
+Unchanged: this is a **Git-sourced chart**. The agent subchart is vendored in the
+repository; there is no OCI/GitHub Pages/Artifact Hub publication and nothing to
+`helm repo add`.
 
 ## Development
 

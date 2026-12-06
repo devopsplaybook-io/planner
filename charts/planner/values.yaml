@@ -223,3 +223,11 @@ networkPolicy:
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
+
+# Optional Planner LLM Agent (autonomous task worker), vendored as a subchart.
+# Disabled by default: enable it only after creating the agent's Planner user
+# and API key Secret (see README, "Planner LLM Agent (optional subchart)").
+# All agent values live under this key; defaults are in
+# charts/planner/charts/planner-llm-agent/values.yaml.
+planner-llm-agent:
+  enabled: false
