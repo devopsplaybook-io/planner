@@ -5,6 +5,25 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-06
+
+### Added
+
+- Optional Planner LLM Agent in the Helm chart, vendored as a disabled-by-default
+  subchart at `charts/planner/charts/planner-llm-agent/` (no remote chart
+  repository). When enabled it deploys the agent Deployment (heartbeat exec
+  probes, non-root UID/GID 10001, hardened securityContext, 30s SIGTERM grace,
+  `maxSurge: 0`/`maxUnavailable: 1`), a `50Gi` `/data` PVC, an actions ConfigMap
+  (inline or existing, directory-mounted so edits hot-reload), and opt-in
+  ServiceAccount and `cluster-admin` ClusterRoleBinding. `PLANNER_API_KEY` and
+  the optional Git/GitHub/CLI credentials are read from Secrets; secret values
+  are never templated from values. The chart README documents the two-phase
+  enable runbook and the security/trust model, and the `Helm Chart` CI lints and
+  templates both the disabled and the enabled renderings with assertions.
+- The version moves from 1.1.0 to 1.2.0 (root `planner` and `planner-server`).
+  No application code changed; the released image carries the updated Helm chart
+  and docs.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
