@@ -1,0 +1,11 @@
+{{- if and .Values.enabled .Values.actions.yaml (not .Values.actions.existingConfigMap) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "planner-llm-agent.actionsConfigMapName" . }}
+  labels:
+    {{- include "planner-llm-agent.labels" . | nindent 4 }}
+data:
+  {{ .Values.actions.configMapKey }}: |
+    {{- .Values.actions.yaml | nindent 4 }}
+{{- end }}

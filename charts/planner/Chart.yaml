@@ -2,8 +2,8 @@ apiVersion: v2
 name: planner
 description: Planner — task and project management application (Fastify API + Nuxt SPA, single container)
 type: application
-version: 0.1.0
-appVersion: "1.1.0"
+version: 0.2.0
+appVersion: "1.2.0"
 license: MIT
 home: https://github.com/devopsplaybook-io/planner
 sources:
@@ -20,3 +20,9 @@ keywords:
   - sqlite
   - postgresql
   - kubernetes
+dependencies:
+  # Vendored under charts/planner-llm-agent/ (no repository URL): the chart
+  # must build offline from a Git checkout. Disabled by default.
+  - name: planner-llm-agent
+    version: 0.1.0
+    condition: planner-llm-agent.enabled

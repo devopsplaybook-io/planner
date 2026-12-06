@@ -65,7 +65,9 @@ helm install planner ./charts/planner --namespace planner
 ```
 
 See [`charts/planner/README.md`](charts/planner/README.md) for the values, the
-required `JWT_KEY` Secret and the SQLite/PostgreSQL options.
+required `JWT_KEY` Secret and the SQLite/PostgreSQL options. The same chart can
+optionally deploy the Planner LLM Agent (disabled by default; see
+[`charts/planner/README.md#planner-llm-agent-optional-subchart`](charts/planner/README.md#planner-llm-agent-optional-subchart)).
 
 ## More Deployment Examples
 

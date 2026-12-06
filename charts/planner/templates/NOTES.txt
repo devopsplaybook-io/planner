@@ -29,3 +29,14 @@ The Service is {{ .Values.service.type }}. Enable `ingress.enabled` or use
 `kubectl port-forward` to reach it from outside the cluster:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "planner.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
 {{- end }}
+
+Planner LLM Agent:
+{{- if (index .Values "planner-llm-agent").enabled }}
+  ENABLED. Tasks assigned to the agent's Planner user run arbitrary commands in
+  the agent container with the configured credentials. Treat every task author
+  as trusted as the agent itself (see the chart README).
+{{- else }}
+  disabled (default). To enable it, follow the two-phase runbook in the chart
+  README ("Planner LLM Agent (optional subchart)"), then:
+    helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --set planner-llm-agent.enabled=true
+{{- end }}

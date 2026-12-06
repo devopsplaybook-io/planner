@@ -1,0 +1,30 @@
+# CI overlay: enable the Planner LLM Agent subchart and exercise every
+# optional piece (inline actions ConfigMap, ServiceAccount, RBAC, extra
+# volumes/env). Not a realistic deployment.
+planner-llm-agent:
+  enabled: true
+  planner:
+    url: http://planner:8080
+    apiKeySecret:
+      name: planner-llm-agent
+  actions:
+    yaml: |
+      default:
+        model: auto
+      actions:
+        - project: Web
+          status_start: To Do
+          status_end: In Review
+  serviceAccount:
+    create: true
+  rbac:
+    create: true
+  extraEnv:
+    - name: TASK_MAX_PARALLEL
+      value: "1"
+  extraVolumes:
+    - name: extra
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: extra
+      mountPath: /tmp/extra
