@@ -1,0 +1,22 @@
+apiVersion: v2
+name: planner
+description: Planner — task and project management application (Fastify API + Nuxt SPA, single container)
+type: application
+version: 0.1.0
+appVersion: "1.1.0"
+license: MIT
+home: https://github.com/devopsplaybook-io/planner
+sources:
+  - https://github.com/devopsplaybook-io/planner
+maintainers:
+  - name: Didier Hoarau
+    url: https://github.com/DidierHoarau
+keywords:
+  - planner
+  - task-management
+  - project-management
+  - fastify
+  - nuxt
+  - sqlite
+  - postgresql
+  - kubernetes

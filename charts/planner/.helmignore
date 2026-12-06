@@ -1,0 +1,14 @@
+# Patterns to ignore when building packages.
+.git/
+.gitignore
+.gitattributes
+.helmignore
+*.md
+*.tgz
+ci/
+# OS / editor cruft
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.bak
