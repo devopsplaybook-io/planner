@@ -5,6 +5,22 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-06
+
+### Changed
+
+- Planner is now version 1.0.0. The specification is implemented (projects,
+  tasks, notes, task templates, views, users, notifications, dictation and LLM
+  recommendations) and the application has been running in production for
+  months, so the version moves from 0.121.0 to 1.0.0 to mark the application
+  and its HTTP API as stable.
+- This is not a breaking release: the configuration keys, database schema, data
+  volume layout and API are unchanged, so an existing 0.121.x installation
+  upgrades in place.
+- Both package versions move to 1.0.0: the root `planner` version (exposed as
+  the `VERSION` telemetry resource of `planner-server`) and the
+  `planner-server` package.
+
 ## [0.121.0] - 2026-12-02
 
 ### Fixed
