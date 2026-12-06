@@ -5,6 +5,21 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-06
+
+### Added
+
+- Helm chart for the core application at `charts/planner`: an installable,
+  Git-sourced chart that mirrors the Kustomize example (non-root UID/GID 1000,
+  `/api/status` probes, `/data` PVC, `JWT_KEY` from an existing Secret,
+  `config.json` ConfigMap, `Recreate` strategy). It supports SQLite (default)
+  or external PostgreSQL and optional ingress, service account, NetworkPolicy,
+  PodDisruptionBudget and extra containers/volumes/env; secrets are never
+  templated from values. A dedicated `Helm Chart` CI workflow runs
+  `helm lint`, `helm template` and `kubeconform`.
+- The version moves from 1.0.0 to 1.1.0 (root `planner` and `planner-server`).
+  No application code changed; the released image carries the Helm chart docs.
+
 ## [1.0.0] - 2026-12-06
 
 ### Changed
