@@ -119,7 +119,7 @@ and the literal assertion in `Config.spec.ts`. This server does not use
 GitHub Actions workflows are defined in `.github/workflows/`, reusing shared workflows from `devopsplaybook-io/common-utils`:
 
 - **`main-build.yml`**: On push to `main`. Runs `npm run build`, `npm run lint`, `npm run test` on `planner-server` and `planner-web`, then builds & pushes multi-arch Docker image to Docker Hub.
-- **`pr-check.yml`**: On PR to `main`. Runs `npm run build`, `npm run lint`, `npm run test` on `planner-server` and `planner-web`, then builds & pushes a `beta` Docker image.
+- **`pr-check.yml`**: On PR to `main`. Runs `npm run build`, `npm run lint`, `npm run test` on `planner-server` and `planner-web`, then builds & pushes the immutable `beta-pr-<number>` Docker image (the shared `beta` tag is written only by `main-build.yml`).
 - **`postgres-migration-tests.yml`**: On PR to `main` and push to `main`. Replays the complete PostgreSQL migration chain (fresh install + upgrade from a pre-task-template schema) against a `postgres:16-alpine` service container.
 
 Secrets required in GitHub repository:
