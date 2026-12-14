@@ -5,6 +5,66 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-14
+
+### Changed
+
+- Dependency refresh for both applications: `@devopsplaybook.io/common-utils`
+  2.18.1, `@devopsplaybook.io/otel-utils` 1.17.2,
+  `@devopsplaybook.io/otel-utils-fastify` 1.14.2, `@fastify/compress` 9.4.2,
+  `@fastify/multipart` 10.1.10, `axios` 1.22.0, `fastify` 5.12.9, `oxlint`
+  1.98.0, `@swc/core` 1.16.30, `tsx` 4.23.16 and `@types/node` 26.6.12 on the
+  server; `@devopsplaybook.io/common-web` 0.19.2, `marked` 18.4.1, `dompurify`
+  3.5.1, `axios` 1.22.0, `eslint` 10.17.0, `typescript-eslint` 8.76.0,
+  `vue-tsc` 3.4.1, `@vitejs/plugin-vue` 6.1.1 and `jsdom` 31.3.0 on the web.
+  Every update stays within the declared major of each package; no
+  application-code migration was required.
+- Shared-library behaviour picked up by the server: the common-utils 2.16 auth
+  fix (concurrent request helpers now share one JWT resolution, no more
+  spurious 401s, and the login lookup matches `LOWER("name")`), the 2.17
+  additive `users_login_codes.previousCodeHash` index, and the 2.18
+  `HttpRetry` `Retry-After` support, `LLMClient` timeout validation and
+  logger-routed SQL debug output. The Planner session policy is unaffected:
+  the server keeps its own `Auth` and does not use `ConfigBase`.
+- Overrides: `@fastify/static > glob` `^14.0.7` → `^14.0.9`, a new
+  `@fastify/static > minimatch` `^11.0.13` floor and a new `cross-spawn`
+  `^7.1.2` floor (three Windows command-injection advisories in the jest dev
+  chain). `npm audit --omit=dev` now reports 0 findings for `planner-server`;
+  the remaining 18 moderate findings are all in the jest dev chain and
+  unfixed upstream.
+- CI: the pinned `common-utils` PR Verify and Main Build workflows move
+  `574a859` → `67516eb`, which brings the upstream change that stops PR Verify
+  from pushing the shared `beta` tag (per-PR images are `beta-pr-<number>`
+  only); `actions/checkout@v4` → `v7.0.1`, `azure/setup-helm@v4` → `v5.1.0`,
+  the pinned Helm `v3.16.4` → `v3.22.2` and kubeconform `v0.6.7` → `v0.8.0` in
+  the Helm Chart workflow, and `actions/setup-node@v7.1.0` → `v7.2.0` in the
+  PostgreSQL migration workflow.
+- Helm chart: `appVersion` 1.2.0 → 1.2.1 with the root version, chart
+  `version` 0.2.0 → 0.2.1. `AGENTS.md` documents the new `beta-pr-<number>`
+  tagging.
+
+### Not upgraded
+
+- `typescript` stays at `^6.0.3` in `planner-web`: `vue-tsc` 3.4.1 depends on
+  `@volar/typescript` 2.4.33, which still requires `typescript <7` (7.x drops
+  the `typescript/lib/tsc` entry point `nuxt typecheck` resolves), and
+  `typescript-eslint` 8.76.0 requires `typescript >=4.8.4 <6.1.0`.
+- `@vite-pwa/nuxt` stays at `^1.1.1`: v2.0.5 migrates the module to
+  `unplugin-pwa` and no longer exposes the `workbox.importScripts` option
+  (no occurrence of the key in the published package), which is how
+  `sw-push.js` is attached to the generated service worker for Web Push and the
+  `share_target` audio import.
+- Docker: `node:26-alpine` is already the latest build — it resolves to
+  `26.15.0-alpine3.25` (verified by digest against `node:26.15.0-alpine`), and
+  Node 27 is alpha-only. `whisper.cpp` `v1.9.6` is still the latest release.
+- Helm 4 (`v4.3.3`) is not adopted for the CI tool pin: it strictly parses
+  `Chart.yaml` and warns `unknown field "license"` on both charts, and it pads
+  `helm template` output with extra blank lines. Production renders with Helm 3
+  (Flux), so moving the chart to Helm 4 metadata is a separate migration.
+- The `postgres:16-alpine` test service stays on the deployed major 16
+  (the rolling tag already resolves to the newest 16.x patch); bumping it is a
+  database upgrade decision, not a dependency refresh.
+
 ## [1.2.0] - 2026-12-06
 
 ### Added

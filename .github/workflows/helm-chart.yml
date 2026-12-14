@@ -21,11 +21,11 @@ jobs:
   lint-template-validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5.1.0
         with:
-          version: v3.16.4
+          version: v3.22.2
 
       - name: helm lint (default + postgres)
         run: |
@@ -84,7 +84,7 @@ jobs:
           test "$(grep -c '/data/heartbeat' /tmp/agent.yaml)" -ge 3
 
       - name: Install kubeconform
-        run: curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C /tmp kubeconform
+        run: curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz -C /tmp kubeconform
 
       - name: kubeconform validate
         run: |
