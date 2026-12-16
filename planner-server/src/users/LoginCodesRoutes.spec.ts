@@ -155,7 +155,7 @@ describe("capabilities", () => {
       available: true,
       codeLength: 8,
       rotationSeconds: 30,
-      graceSeconds: 60,
+      graceSeconds: 30,
       ttlSeconds: 300,
       pollIntervalMs: 2000,
       approveRequiresPassword: false,

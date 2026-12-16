@@ -56,7 +56,7 @@ describe("LoginCodesBuildSettings", () => {
       enabled: true,
       ttlSeconds: 300,
       rotationSeconds: 30,
-      graceSeconds: 60,
+      graceSeconds: 30,
       pollIntervalMs: 2000,
       maxAttempts: 5,
       maxPending: 100,
@@ -78,7 +78,7 @@ describe("LoginCodesBuildSettings", () => {
     );
     expect(settings.ttlSeconds).toBe(30);
     expect(settings.rotationSeconds).toBe(5);
-    expect(settings.graceSeconds).toBe(600);
+    expect(settings.graceSeconds).toBe(5);
   });
 
   it("should map PLAN's rate-limit window to the library window", () => {
