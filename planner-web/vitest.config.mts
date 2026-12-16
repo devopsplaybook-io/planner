@@ -10,6 +10,7 @@ export default defineConfig({
   plugins: [vue()],
   test: {
     environment: "jsdom",
+    setupFiles: ["tests/setup.ts"],
     // common-web is published as raw sources that import their own .vue files;
     // it must go through Vite's transform pipeline in tests too.
     server: {

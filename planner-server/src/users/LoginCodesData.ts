@@ -97,7 +97,7 @@ const SQL = {
   INSERT_IF_BELOW_PENDING_CAP:
     `INSERT INTO "${LOGIN_CODES_TABLE}" ("id", "requestTokenHash", "codeHash", "codeExpiresAt", "status", "createdAt", "updatedAt", "expiresAt", "attempts", "requestUserAgent") ` +
     `SELECT ?, ?, ?, ?, 'pending', ?, ?, ?, 0, ? ` +
-    `WHERE (SELECT COUNT(*) FROM "${LOGIN_CODES_TABLE}" WHERE "status" = 'pending') < ?`,
+    `WHERE (SELECT COUNT(*) FROM "${LOGIN_CODES_TABLE}" WHERE "status" = 'pending' AND "expiresAt" > ?) < ?`,
   ROTATE:
     `UPDATE "${LOGIN_CODES_TABLE}" SET "previousCodeHash" = "codeHash", "previousCodeExpiresAt" = ?, "codeHash" = ?, "codeExpiresAt" = ?, "updatedAt" = ? ` +
     `WHERE "id" = ? AND "status" = 'pending' AND "codeHash" = ?`,
@@ -173,6 +173,7 @@ export function LoginCodesDataCreateStore(): LoginCodesStore {
             input.updatedAt,
             input.expiresAt,
             input.requestUserAgent,
+            input.now ?? input.createdAt,
             input.maxPending,
           ]);
           if (Number(changes) === 0) {
