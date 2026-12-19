@@ -51,6 +51,20 @@ describe("TagCloud", () => {
     ]);
   });
 
+  it("should wrap tags by default and stay single-line only when requested", () => {
+    const wrapping = mount(TagCloud, { props: { tags, modelValue: [] } });
+    expect(wrapping.find(".tag-cloud-list").classes()).not.toContain(
+      "tag-cloud-list--single-line",
+    );
+
+    const singleLine = mount(TagCloud, {
+      props: { tags, modelValue: [], singleLine: true },
+    });
+    expect(singleLine.find(".tag-cloud-list").classes()).toContain(
+      "tag-cloud-list--single-line",
+    );
+  });
+
   it("should highlight active tags and expose their pressed state", () => {
     const wrapper = mount(TagCloud, {
       props: { tags, modelValue: ["homework"] },

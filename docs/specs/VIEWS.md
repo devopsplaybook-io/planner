@@ -61,5 +61,7 @@ Each view provides a different perspective on the same task data.
 - [x] Kanban columns share the full board width equally with a 250px minimum width; when the board is too narrow for all columns on a single row, the columns wrap onto multiple rows and each row still spreads its columns equally across the full width
 - [x] Task cards on the board show the complete task name: a title that does not fit on one line wraps onto the next instead of being cut with an ellipsis, so names stay readable without widening the column
 - [x] Tasks in each column are ordered by last update date, newest first (the most recently updated task appears at the top of its column).
+- [x] The kanban view can be filtered by labels like the dashboard: the header offers the label chip filter and the view shows a tag cloud of the labels in use with their usage counts; only tasks carrying every selected label are shown (AND semantics), composing with the project subtree filter and the Done 30-day window; the selection is stored in the URL as `?labels=<name>,<name>` (restored on reload and browser navigation, bookmarkable and shareable)
+- [x] The kanban tag cloud is displayed on a single line and scrolls horizontally when the tags exceed the current width
 
 _Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-19_

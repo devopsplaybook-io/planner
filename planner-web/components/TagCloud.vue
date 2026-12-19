@@ -1,7 +1,10 @@
 <template>
   <section v-if="sortedTags.length" class="tag-cloud">
     <h2><i class="bi bi-tags" /> Tags</h2>
-    <div class="tag-cloud-list">
+    <div
+      class="tag-cloud-list"
+      :class="{ 'tag-cloud-list--single-line': singleLine }"
+    >
       <button
         v-for="tag in sortedTags"
         :key="tag.name"
@@ -24,8 +27,8 @@
 </template>
 
 <script setup>
-// Dashboard tag cloud: every label in use, sized by usage count, wired to the
-// dashboard label filter (click toggles the label in the selection).
+// Tag cloud: every label in use, sized by usage count, wired to the label
+// filter (click toggles the label in the selection).
 // Explicit imports so the component also mounts under plain vitest
 // (without Nuxt's auto-imports) — see TagCloud.spec.ts
 import { computed } from "vue";
@@ -33,6 +36,7 @@ import { computed } from "vue";
 const props = defineProps({
   tags: { type: Array, default: () => [] },
   modelValue: { type: Array, default: () => [] },
+  singleLine: { type: Boolean, default: false },
 });
 const emit = defineEmits(["update:modelValue"]);
 
@@ -80,6 +84,15 @@ function toggle(name) {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-xs) var(--space-sm);
+}
+
+.tag-cloud-list--single-line {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.tag-cloud-list--single-line .cloud-tag {
+  flex-shrink: 0;
 }
 
 .cloud-tag {

@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-19
+
+### Added
+
+- The Tasks (Kanban) view now offers the label filtering available in the
+  dashboard: the header has the label chip filter and the view shows a tag
+  cloud of the labels in use with their usage counts. Only tasks carrying
+  every selected label are shown (AND semantics), composing with the project
+  subtree filter and the Done 30-day window, and the selection is stored in
+  the `?labels=` URL parameter so a filtered board survives reloads and can
+  be shared or bookmarked.
+- In the Tasks view the tag cloud stays on a single line and scrolls
+  horizontally when the tags exceed the current width.
+
 ## [1.3.1] - 2026-12-19
 
 ### Fixed
