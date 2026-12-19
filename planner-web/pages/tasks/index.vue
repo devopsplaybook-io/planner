@@ -19,49 +19,53 @@
 
     <div v-if="loading" class="loading-indicator" />
 
-    <div v-else class="kanban-board">
-      <div
-        v-for="status in statuses"
-        :key="status"
-        class="kanban-column"
-        :style="{
-          '--status-color': statusesStore.colorFor(status),
-          '--status-contrast': readableTextColor(
-            statusesStore.colorFor(status),
-          ),
-        }"
-      >
-        <h3 class="column-header">
-          {{ status }}
-          <span v-if="status === 'Done'" class="column-hint">
-            last {{ DONE_WINDOW_DAYS }} days</span
-          >
-          <span class="column-count">{{
-            getTasksByStatus(status).length
-          }}</span>
-        </h3>
+    <template v-else>
+      <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
+
+      <div class="kanban-board">
         <div
-          class="column-tasks"
-          :class="{ 'drag-over': dragOverStatus === status }"
-          @dragover.prevent="onDragOver(status)"
-          @dragenter.prevent="onDragOver(status)"
-          @dragleave="onDragLeave(status)"
-          @drop="onDrop($event, status)"
+          v-for="status in statuses"
+          :key="status"
+          class="kanban-column"
+          :style="{
+            '--status-color': statusesStore.colorFor(status),
+            '--status-contrast': readableTextColor(
+              statusesStore.colorFor(status),
+            ),
+          }"
         >
-          <TaskCard
-            v-for="task in getTasksByStatus(status)"
-            :key="task.id"
-            :task="task"
-            :draggable="true"
-            @dragstart="onDragStart($event, task)"
-            @click="openTask(task)"
-          />
-          <div v-if="!getTasksByStatus(status).length" class="empty-column">
-            No tasks
+          <h3 class="column-header">
+            {{ status }}
+            <span v-if="status === 'Done'" class="column-hint">
+              last {{ DONE_WINDOW_DAYS }} days</span
+            >
+            <span class="column-count">{{
+              getTasksByStatus(status).length
+            }}</span>
+          </h3>
+          <div
+            class="column-tasks"
+            :class="{ 'drag-over': dragOverStatus === status }"
+            @dragover.prevent="onDragOver(status)"
+            @dragenter.prevent="onDragOver(status)"
+            @dragleave="onDragLeave(status)"
+            @drop="onDrop($event, status)"
+          >
+            <TaskCard
+              v-for="task in getTasksByStatus(status)"
+              :key="task.id"
+              :task="task"
+              :draggable="true"
+              @dragstart="onDragStart($event, task)"
+              @click="openTask(task)"
+            />
+            <div v-if="!getTasksByStatus(status).length" class="empty-column">
+              No tasks
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </template>
 
     <!-- Create Dialog -->
     <TaskCreateDialog
@@ -74,16 +78,22 @@
 
 <script setup>
 import { readableTextColor } from "../../utils/statusColor";
+import { parseLabelQuery, serializeLabelQuery } from "../../utils/labels";
 
 const DONE_WINDOW_DAYS = 30;
 
 const tasksStore = useTasksStore();
 const projectsStore = useProjectsStore();
 const statusesStore = useStatusesStore();
+const labelsStore = useLabelsStore();
 const router = useRouter();
 const route = useRoute();
 
 const loading = ref(true);
+// Label filter: applies to every kanban column; empty selection = no filter.
+// Initialized from ?labels= so a filtered board survives a reload or a
+// shared/bookmarked URL.
+const selectedLabels = ref(parseLabelQuery(route.query.labels));
 const showCreateDialog = ref(false);
 const dragTask = ref(null);
 const dragOverStatus = ref(null);
@@ -210,6 +220,32 @@ function onFilterChange(projectId) {
   fetchTasks();
 }
 
+// Persist the label selection in the URL (other query keys such as taskId
+// are preserved) so the view is bookmarkable, then refresh the board
+watch(selectedLabels, (labels) => {
+  const serialized = serializeLabelQuery(labels);
+  if (serializeLabelQuery(parseLabelQuery(route.query.labels)) !== serialized) {
+    router.replace({
+      path: route.path,
+      query: { ...route.query, labels: serialized },
+    });
+  }
+  fetchTasks({ silent: true });
+});
+
+// Follow URL changes to ?labels= (browser back/forward, shared links)
+watch(
+  () => route.query.labels,
+  (value) => {
+    if (
+      serializeLabelQuery(parseLabelQuery(value)) !==
+      serializeLabelQuery(selectedLabels.value)
+    ) {
+      selectedLabels.value = parseLabelQuery(value);
+    }
+  },
+);
+
 // silent: refresh in place (no loading indicator) so the list stays mounted
 // and the scroll position is preserved
 async function fetchTasks({ silent = false } = {}) {
@@ -226,7 +262,11 @@ async function fetchTasks({ silent = false } = {}) {
     const projectIds = filterId
       ? projectsStore.subtreeProjectIds(filterId)
       : undefined;
-    await tasksStore.fetchAll(undefined, { doneSince, projectIds });
+    await tasksStore.fetchAll(undefined, {
+      doneSince,
+      projectIds,
+      labels: selectedLabels.value,
+    });
   } catch {
     // Handle error
   } finally {
@@ -238,7 +278,11 @@ async function fetchTasks({ silent = false } = {}) {
 
 onMounted(async () => {
   try {
-    await Promise.all([projectsStore.fetchAll(), statusesStore.fetchAll()]);
+    await Promise.all([
+      projectsStore.fetchAll(),
+      statusesStore.fetchAll(),
+      labelsStore.fetchAll(),
+    ]);
     await fetchTasks();
   } catch {
     // Handle error
@@ -259,11 +303,19 @@ useRegularRefresh(() => fetchTasks({ silent: true }));
   height: 100%;
 }
 
+/* The label filter keeps its natural height and stays a single scrolling row
+   above the board */
+.kanban-page > .label-filter {
+  margin-bottom: var(--space-md);
+  flex-shrink: 0;
+}
+
 .header-controls {
   display: flex;
   gap: var(--space-sm);
   align-items: center;
 }
+
 
 /* Flex wrap (not an auto-fill grid) so every row spreads its columns across
    the full width: an auto-fill grid keeps trailing empty tracks on wide

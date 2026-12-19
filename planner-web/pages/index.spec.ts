@@ -43,7 +43,7 @@ const statusesStore = {
   fetchAll: vi.fn(async () => undefined),
 };
 const labelsStore = {
-  labels: [],
+  labels: [] as { name: string; count: number }[],
   fetchAll: vi.fn(async () => undefined),
 };
 interface RecommendationStub {
@@ -84,17 +84,50 @@ const TaskCardStub = defineComponent({
       h("div", { class: "task-card" }, (props.task as { title: string }).title);
   },
 });
+const LabelFilterStub = defineComponent({
+  name: "LabelFilter",
+  props: {
+    labels: { type: Array, default: () => [] },
+    modelValue: { type: Array, default: () => [] },
+  },
+  emits: ["update:modelValue"],
+  setup(props, { emit }) {
+    return () =>
+      h(
+        "div",
+        { class: "label-filter-stub" },
+        (props.labels as { name: string }[]).map((label) =>
+          h(
+            "button",
+            {
+              class: "label-stub",
+              "data-name": label.name,
+              onClick: () =>
+                emit(
+                  "update:modelValue",
+                  props.modelValue.includes(label.name)
+                    ? props.modelValue.filter((name) => name !== label.name)
+                    : [...props.modelValue, label.name],
+                ),
+            },
+            label.name,
+          ),
+        ),
+      );
+  },
+});
 const stubs = {
   ProjectSelect: NullStub,
-  LabelMultiSelect: NullStub,
-  TagCloud: NullStub,
+  LabelFilter: LabelFilterStub,
   TaskCard: TaskCardStub,
   TaskCreateDialog: NullStub,
 };
 
 beforeEach(() => {
+  route.query = {};
   tasksStore.fetchDashboard.mockClear();
   tasksStore.fetchAll.mockClear();
+  router.replace.mockClear();
 });
 
 afterEach(() => {
@@ -159,5 +192,59 @@ describe("Dashboard recommendation task links", () => {
     const text = wrapper.text();
     expect(text.split("See").length - 1).toBe(1);
     expect(text.split("now.").length - 1).toBe(1);
+  });
+});
+
+describe("Dashboard label filter", () => {
+  beforeEach(() => {
+    labelsStore.labels = [
+      { name: "bug", count: 3 },
+      { name: "ui", count: 1 },
+    ];
+  });
+
+  afterEach(() => {
+    labelsStore.labels = [];
+  });
+
+  it("should render the reusable label filter and request without labels by default", async () => {
+    const wrapper = mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+
+    const filter = wrapper.find(".label-filter-stub");
+    expect(filter.exists()).toBe(true);
+    expect(filter.findAll(".label-stub").map((tag) => tag.text())).toEqual([
+      "bug",
+      "ui",
+    ]);
+    // No separate selected-labels chip editor box
+    expect(wrapper.find(".label-multi-select").exists()).toBe(false);
+    expect(tasksStore.fetchDashboard).toHaveBeenCalledWith({});
+  });
+
+  it("should restore the label filter from the ?labels= query", async () => {
+    route.query = { labels: "bug,ui" };
+    mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+
+    expect(tasksStore.fetchDashboard).toHaveBeenCalledWith({
+      labels: "bug,ui",
+    });
+  });
+
+  it("should update the URL and refetch the dashboard when a label is toggled", async () => {
+    const wrapper = mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+
+    await wrapper.find('.label-stub[data-name="bug"]').trigger("click");
+    await flushPromises();
+
+    expect(router.replace).toHaveBeenCalledWith({
+      path: "/",
+      query: { labels: "bug" },
+    });
+    expect(tasksStore.fetchDashboard).toHaveBeenLastCalledWith({
+      labels: "bug",
+    });
   });
 });

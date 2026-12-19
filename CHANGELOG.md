@@ -5,6 +5,31 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-19
+
+### Added
+
+- The Tasks (Kanban) view now offers the label filtering available in the
+  dashboard. Only tasks carrying every selected label are shown (AND
+  semantics), composing with the project subtree filter and the Done 30-day
+  window, and the selection is stored in the `?labels=` URL parameter so a
+  filtered board survives reloads and can be shared or bookmarked.
+- A reusable label filtering component (shared by the Dashboard and Tasks
+  views) displays the labels as compact, uniformly sized toggle chips on a
+  single line that scrolls horizontally when they exceed the width. Clicking
+  a chip toggles it in the filter and active chips are highlighted; the
+  separate selected-labels box (and the header label autocomplete box) was
+  removed from both views since the chips themselves are the toggles. The
+  label filter has no title heading above the chips and takes no vertical
+  space when there are no labels to show.
+
+### Changed
+
+- CI: the pinned `common-utils` PR Verify and Main Build workflows move
+  `67516eb` → `5e114a6`, so PR builds tag the shared `beta` Docker image again
+  (in addition to `beta-pr-<number>`) and deployments tracking `beta` pick up
+  pull-request builds for review, including this one.
+
 ## [1.3.1] - 2026-12-19
 
 ### Fixed

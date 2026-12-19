@@ -1,59 +1,62 @@
 <template>
-  <section v-if="sortedTags.length" class="tag-cloud">
-    <h2><i class="bi bi-tags" /> Tags</h2>
-    <div class="tag-cloud-list">
+  <section v-if="allTags.length" class="label-filter" aria-label="Filter by label">
+    <div class="label-filter-list">
       <button
-        v-for="tag in sortedTags"
+        v-for="tag in allTags"
         :key="tag.name"
         type="button"
-        class="cloud-tag"
+        class="label-filter-tag"
         :class="{ 'is-active': isActive(tag.name) }"
-        :style="tagStyle(tag)"
         :aria-pressed="isActive(tag.name)"
-        :title="`Used ${tag.count} time${tag.count === 1 ? '' : 's'} — click to ${
-          isActive(tag.name) ? 'remove from' : 'add to'
-        } the filter`"
+        :title="tagTitle(tag)"
         @click="toggle(tag.name)"
       >
         <i class="bi bi-tag" />
         {{ tag.name }}
-        <span class="cloud-tag-count">{{ tag.count }}</span>
+        <span v-if="tag.count !== undefined" class="label-filter-count">{{
+          tag.count
+        }}</span>
       </button>
     </div>
   </section>
 </template>
 
 <script setup>
-// Dashboard tag cloud: every label in use, sized by usage count, wired to the
-// dashboard label filter (click toggles the label in the selection).
+// Reusable label filtering component shared by the Dashboard and Tasks
+// views: every label is a compact toggle chip on a single horizontally
+// scrolling line; selected labels stay visible even when they are not in
+// the label list (e.g. a shared ?labels= URL) so they can be toggled off.
 // Explicit imports so the component also mounts under plain vitest
-// (without Nuxt's auto-imports) — see TagCloud.spec.ts
+// (without Nuxt's auto-imports) — see LabelFilter.spec.ts
 import { computed } from "vue";
 
 const props = defineProps({
-  tags: { type: Array, default: () => [] },
   modelValue: { type: Array, default: () => [] },
+  labels: { type: Array, default: () => [] },
 });
 const emit = defineEmits(["update:modelValue"]);
 
-const sortedTags = computed(() =>
-  [...props.tags].sort(
-    (a, b) => b.count - a.count || a.name.localeCompare(b.name),
-  ),
-);
-
-// Square-root scaling keeps a very popular tag from dwarfing the others
-const maxCount = computed(() =>
-  Math.max(1, ...sortedTags.value.map((tag) => tag.count)),
-);
-
-function tagStyle(tag) {
-  const ratio = Math.sqrt(tag.count) / Math.sqrt(maxCount.value);
-  return { fontSize: `${(0.8 + 0.3 * ratio).toFixed(2)}em` };
-}
+const allTags = computed(() => {
+  const sorted = [...props.labels].sort(
+    (a, b) => (b.count || 0) - (a.count || 0) || a.name.localeCompare(b.name),
+  );
+  const known = new Set(sorted.map((tag) => tag.name));
+  const selectedOnly = props.modelValue
+    .filter((name) => !known.has(name))
+    .map((name) => ({ name }));
+  return [...sorted, ...selectedOnly];
+});
 
 function isActive(name) {
   return props.modelValue.includes(name);
+}
+
+function tagTitle(tag) {
+  const action = isActive(tag.name) ? "remove from" : "add to";
+  if (tag.count === undefined) {
+    return `Click to ${action} the filter`;
+  }
+  return `Used ${tag.count} time${tag.count === 1 ? "" : "s"} — click to ${action} the filter`;
 }
 
 function toggle(name) {
@@ -67,50 +70,46 @@ function toggle(name) {
 </script>
 
 <style scoped>
-.tag-cloud h2 {
-  font-size: var(--text-lg);
-  margin-bottom: var(--space-sm);
+.label-filter-list {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-xs);
+  overflow-x: auto;
+  padding-bottom: 2px;
 }
 
-.tag-cloud-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-xs) var(--space-sm);
-}
-
-.cloud-tag {
+.label-filter-tag {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2xs);
-  padding: 0.15em 0.6em;
+  gap: 0.2em;
+  flex-shrink: 0;
+  padding: 0.1em 0.55em;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
   background: var(--color-surface);
   color: var(--color-primary-text);
+  font-size: var(--text-base);
   line-height: var(--leading-normal);
-  cursor: pointer;
   white-space: nowrap;
+  cursor: pointer;
   transition:
     background var(--transition-fast),
     border-color var(--transition-fast);
 }
 
-.cloud-tag:hover {
+.label-filter-tag:hover {
   background: var(--color-primary-soft);
   border-color: var(--color-primary);
 }
 
-.cloud-tag.is-active {
+.label-filter-tag.is-active {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-on-primary);
 }
 
-.cloud-tag-count {
+.label-filter-count {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   padding: 0 0.35em;
@@ -119,14 +118,8 @@ function toggle(name) {
   color: var(--color-primary-text);
 }
 
-.cloud-tag.is-active .cloud-tag-count {
+.label-filter-tag.is-active .label-filter-count {
   background: rgba(255, 255, 255, 0.2);
   color: inherit;
-}
-
-@media (max-width: 767px) {
-  .cloud-tag {
-    padding: 0.3em 0.7em;
-  }
 }
 </style>
