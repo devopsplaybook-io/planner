@@ -19,6 +19,13 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - In the Tasks view the tag cloud stays on a single line and scrolls
   horizontally when the tags exceed the current width.
 
+### Changed
+
+- CI: the pinned `common-utils` PR Verify and Main Build workflows move
+  `67516eb` → `5e114a6`, so PR builds tag the shared `beta` Docker image again
+  (in addition to `beta-pr-<number>`) and deployments tracking `beta` pick up
+  pull-request builds for review, including this one.
+
 ## [1.3.1] - 2026-12-19
 
 ### Fixed
