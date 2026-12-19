@@ -15,6 +15,16 @@ describe("LabelFilter", () => {
       props: { labels: [], modelValue: [] },
     });
     expect(wrapper.find(".label-filter").exists()).toBe(false);
+    // No empty wrapper or heading left behind to take up vertical space
+    expect(wrapper.text()).toBe("");
+  });
+
+  it("should not render a heading above the label chips", () => {
+    const wrapper = mount(LabelFilter, {
+      props: { labels, modelValue: [] },
+    });
+    expect(wrapper.find("h2").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Tags");
   });
 
   it("should list labels by usage then name with their counts", () => {

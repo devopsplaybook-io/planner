@@ -19,7 +19,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   single line that scrolls horizontally when they exceed the width. Clicking
   a chip toggles it in the filter and active chips are highlighted; the
   separate selected-labels box (and the header label autocomplete box) was
-  removed from both views since the chips themselves are the toggles.
+  removed from both views since the chips themselves are the toggles. The
+  label filter has no title heading above the chips and takes no vertical
+  space when there are no labels to show.
 
 ### Changed
 

@@ -1,6 +1,5 @@
 <template>
-  <section v-if="allTags.length" class="label-filter">
-    <h2><i class="bi bi-tags" /> Tags</h2>
+  <section v-if="allTags.length" class="label-filter" aria-label="Filter by label">
     <div class="label-filter-list">
       <button
         v-for="tag in allTags"
@@ -71,14 +70,6 @@ function toggle(name) {
 </script>
 
 <style scoped>
-.label-filter h2 {
-  font-size: var(--text-lg);
-  margin-bottom: var(--space-sm);
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
 .label-filter-list {
   display: flex;
   flex-wrap: nowrap;
