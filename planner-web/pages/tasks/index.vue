@@ -265,9 +265,14 @@ useRegularRefresh(() => fetchTasks({ silent: true }));
   align-items: center;
 }
 
+/* Flex wrap (not an auto-fill grid) so every row spreads its columns across
+   the full width: an auto-fill grid keeps trailing empty tracks on wide
+   screens (columns stuck at the 250px minimum on the left) and leaves gaps
+   at the end of the last row once the columns wrap */
 .kanban-board {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: var(--space-md);
   overflow-x: auto;
   flex: 1 1 auto;
@@ -278,6 +283,8 @@ useRegularRefresh(() => fetchTasks({ silent: true }));
   background: var(--color-surface);
   border-radius: var(--radius-md);
   padding: var(--space-sm);
+  flex: 1 1 250px;
+  min-width: 0;
   min-height: 200px;
   max-height: 90%;
   display: flex;

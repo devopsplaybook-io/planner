@@ -173,7 +173,7 @@ function onDragEnd(event) {
 
 .card-title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2xs);
 }
 
@@ -183,16 +183,19 @@ function onDragEnd(event) {
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  /* Matches the first title line box so the icon stays on that line */
+  line-height: var(--leading-compact);
 }
 
+/* The task name is the card's primary information: it wraps onto as many
+   lines as it needs instead of truncating to one ellipsized line */
 .task-title {
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-wide);
   line-height: var(--leading-compact);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
   flex: 1;
+  min-width: 0;
 }
 
 /* Status badge and project name share one line; both truncate with an

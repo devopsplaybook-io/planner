@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-19
+
+### Fixed
+
+- Kanban board columns now spread equally across the full board width; when
+  the board is too narrow for all columns at their 250px minimum width, the
+  columns wrap onto multiple rows and each row still fills the full width.
+  Previously the auto-fill grid left columns stuck at 250px on the left of
+  wide screens and left gaps at the end of a wrapped last row.
+- Task card titles show the complete task name: a title longer than one line
+  wraps onto the next line instead of being cut with an ellipsis, so task
+  names are readable on the Tasks board and the dashboard without hovering.
+
 ## [1.2.1] - 2026-12-14
 
 ### Changed
