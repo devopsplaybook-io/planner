@@ -59,6 +59,7 @@ Each view provides a different perspective on the same task data.
 - [x] Each task card shows the project name next to the status badge on a single line; when both are too long to fit together they are truncated with an ellipsis (full text on hover).
 - [x] Each kanban column has a max-height of 90% of the board height; the task list inside the column scrolls with an internal vertical scrollbar while the column header stays visible; on mobile (viewport ≤ 767px) the column minimum height is increased to 300px
 - [x] Kanban columns share the full board width equally with a 250px minimum width; when the board is too narrow for all columns on a single row, the columns wrap onto multiple rows and each row still spreads its columns equally across the full width
+- [x] Task cards on the board show the complete task name: a title that does not fit on one line wraps onto the next instead of being cut with an ellipsis, so names stay readable without widening the column
 - [x] Tasks in each column are ordered by last update date, newest first (the most recently updated task appears at the top of its column).
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-18_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-19_
