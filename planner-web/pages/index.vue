@@ -11,14 +11,6 @@
           all-label="All projects"
           @update:model-value="onFilterChange"
         />
-        <div class="label-filter">
-          <LabelMultiSelect
-            v-model="selectedLabels"
-            :suggestions="labelsStore.labels"
-            placeholder="Filter by label…"
-            aria-label="Filter by labels"
-          />
-        </div>
         <button class="fab-button" @click="showCreateDialog = true">
           <i class="bi bi-plus-lg" />
         </button>
@@ -28,7 +20,7 @@
     <div v-if="loading" class="loading-indicator" />
 
     <template v-else>
-      <TagCloud v-model="selectedLabels" :tags="labelsStore.labels" />
+      <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
 
       <!-- LLM Recommendations Section -->
       <section
@@ -329,18 +321,6 @@ onMounted(async () => {
   gap: var(--space-sm);
   align-items: center;
 }
-
-/* Compact chip editor: the filter stays one row with the project select;
-   the dropdown still overflows the box by design */
-.label-filter {
-  width: 12rem;
-  max-width: 40vw;
-}
-
-.label-filter :deep(.lms-input) {
-  min-width: 6em;
-}
-
 
 section {
   margin-bottom: var(--space-lg);

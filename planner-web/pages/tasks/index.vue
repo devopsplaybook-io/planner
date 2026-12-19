@@ -11,14 +11,6 @@
           all-label="All projects"
           @update:model-value="onFilterChange"
         />
-        <div class="label-filter">
-          <LabelMultiSelect
-            v-model="selectedLabels"
-            :suggestions="labelsStore.labels"
-            placeholder="Filter by label…"
-            aria-label="Filter by labels"
-          />
-        </div>
         <button class="fab-button" @click="showCreateDialog = true">
           <i class="bi bi-plus-lg" />
         </button>
@@ -28,11 +20,7 @@
     <div v-if="loading" class="loading-indicator" />
 
     <template v-else>
-      <TagCloud
-        v-model="selectedLabels"
-        :tags="labelsStore.labels"
-        single-line
-      />
+      <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
 
       <div class="kanban-board">
         <div
@@ -315,9 +303,9 @@ useRegularRefresh(() => fetchTasks({ silent: true }));
   height: 100%;
 }
 
-/* The tag cloud keeps its natural height and stays a single scrolling row
+/* The label filter keeps its natural height and stays a single scrolling row
    above the board */
-.kanban-page > .tag-cloud {
+.kanban-page > .label-filter {
   margin-bottom: var(--space-md);
   flex-shrink: 0;
 }
@@ -328,16 +316,6 @@ useRegularRefresh(() => fetchTasks({ silent: true }));
   align-items: center;
 }
 
-/* Compact chip editor: the filter stays one row with the project select;
-   the dropdown still overflows the box by design */
-.label-filter {
-  width: 12rem;
-  max-width: 40vw;
-}
-
-.label-filter :deep(.lms-input) {
-  min-width: 6em;
-}
 
 /* Flex wrap (not an auto-fill grid) so every row spreads its columns across
    the full width: an auto-fill grid keeps trailing empty tracks on wide

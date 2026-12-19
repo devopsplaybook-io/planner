@@ -10,14 +10,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - The Tasks (Kanban) view now offers the label filtering available in the
-  dashboard: the header has the label chip filter and the view shows a tag
-  cloud of the labels in use with their usage counts. Only tasks carrying
-  every selected label are shown (AND semantics), composing with the project
-  subtree filter and the Done 30-day window, and the selection is stored in
-  the `?labels=` URL parameter so a filtered board survives reloads and can
-  be shared or bookmarked.
-- In the Tasks view the tag cloud stays on a single line and scrolls
-  horizontally when the tags exceed the current width.
+  dashboard. Only tasks carrying every selected label are shown (AND
+  semantics), composing with the project subtree filter and the Done 30-day
+  window, and the selection is stored in the `?labels=` URL parameter so a
+  filtered board survives reloads and can be shared or bookmarked.
+- A reusable label filtering component (shared by the Dashboard and Tasks
+  views) displays the labels as compact, uniformly sized toggle chips on a
+  single line that scrolls horizontally when they exceed the width. Clicking
+  a chip toggles it in the filter and active chips are highlighted; the
+  separate selected-labels box (and the header label autocomplete box) was
+  removed from both views since the chips themselves are the toggles.
 
 ### Changed
 

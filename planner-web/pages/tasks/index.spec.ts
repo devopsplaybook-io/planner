@@ -56,37 +56,33 @@ vi.stubGlobal("useDialogCloseRefresh", () => {});
 vi.stubGlobal("useRegularRefresh", () => {});
 
 const NullStub = defineComponent({ render: () => null });
-const TagCloudStub = defineComponent({
-  name: "TagCloud",
+const LabelFilterStub = defineComponent({
+  name: "LabelFilter",
   props: {
-    tags: { type: Array, default: () => [] },
+    labels: { type: Array, default: () => [] },
     modelValue: { type: Array, default: () => [] },
-    singleLine: { type: Boolean, default: false },
   },
   emits: ["update:modelValue"],
   setup(props, { emit }) {
     return () =>
       h(
         "div",
-        {
-          class: "tag-cloud-stub",
-          "data-single-line": String(props.singleLine),
-        },
-        (props.tags as { name: string }[]).map((tag) =>
+        { class: "label-filter-stub" },
+        (props.labels as { name: string }[]).map((label) =>
           h(
             "button",
             {
-              class: "tag-stub",
-              "data-name": tag.name,
+              class: "label-stub",
+              "data-name": label.name,
               onClick: () =>
                 emit(
                   "update:modelValue",
-                  props.modelValue.includes(tag.name)
-                    ? props.modelValue.filter((label) => label !== tag.name)
-                    : [...props.modelValue, tag.name],
+                  props.modelValue.includes(label.name)
+                    ? props.modelValue.filter((name) => name !== label.name)
+                    : [...props.modelValue, label.name],
                 ),
             },
-            tag.name,
+            label.name,
           ),
         ),
       );
@@ -94,8 +90,7 @@ const TagCloudStub = defineComponent({
 });
 const stubs = {
   ProjectSelect: NullStub,
-  LabelMultiSelect: NullStub,
-  TagCloud: TagCloudStub,
+  LabelFilter: LabelFilterStub,
   TaskCard: NullStub,
   TaskCreateDialog: NullStub,
 };
@@ -112,18 +107,19 @@ afterEach(() => {
 });
 
 describe("Tasks board label filter", () => {
-  it("should load the labels and render the tag cloud on a single line", async () => {
+  it("should load the labels and render the reusable label filter", async () => {
     const wrapper = mount(TasksPage, { global: { components: stubs } });
     await flushPromises();
 
     expect(labelsStore.fetchAll).toHaveBeenCalledTimes(1);
-    const cloud = wrapper.find(".tag-cloud-stub");
-    expect(cloud.exists()).toBe(true);
-    expect(cloud.attributes("data-single-line")).toBe("true");
-    expect(cloud.findAll(".tag-stub").map((tag) => tag.text())).toEqual([
+    const filter = wrapper.find(".label-filter-stub");
+    expect(filter.exists()).toBe(true);
+    expect(filter.findAll(".label-stub").map((tag) => tag.text())).toEqual([
       "bug",
       "ui",
     ]);
+    // The header no longer renders a selected-labels chip editor
+    expect(wrapper.find(".label-multi-select").exists()).toBe(false);
 
     const [, opts] = tasksStore.fetchAll.mock.calls[0] as unknown as [
       unknown,
@@ -144,11 +140,11 @@ describe("Tasks board label filter", () => {
     expect(opts.labels).toEqual(["bug", "ui"]);
   });
 
-  it("should update the URL and refetch tasks when a tag is toggled", async () => {
+  it("should update the URL and refetch tasks when a label is toggled", async () => {
     const wrapper = mount(TasksPage, { global: { components: stubs } });
     await flushPromises();
 
-    await wrapper.find('.tag-stub[data-name="bug"]').trigger("click");
+    await wrapper.find('.label-stub[data-name="bug"]').trigger("click");
     await flushPromises();
 
     expect(router.replace).toHaveBeenCalledWith({
