@@ -16,10 +16,6 @@ import {
   NormalizeEntityText,
 } from "./DictationResolution";
 
-jest.mock("./DictationTelemetry", () => ({
-  DictationTelemetryRecordActionResolution: jest.fn(),
-}));
-
 jest.mock("../projects/ProjectsData", () => ({
   ProjectsDataList: jest.fn(async () => []),
 }));

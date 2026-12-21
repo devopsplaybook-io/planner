@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-21
+
+### Changed
+
+- `planner-server` no longer emits the 12 dictation and STT OpenTelemetry
+  metrics `dictation.jobs`, `dictation.job.duration`,
+  `dictation.stage.duration`, `dictation.queue.duration`, `dictation.errors`,
+  `dictation.actions.proposed`, `dictation.actions.resolution`,
+  `dictation.actions.applied`, `dictation.notifications.sent`,
+  `stt.model.prepare`, `stt.model.prepare.duration` and `stt.no_speech`.
+  Spans, logs, audit events and all other metrics (action undo, ask,
+  long-form import jobs/duration, chunks/duration, summary duration and inbox
+  conversions) are unchanged.
+
 ## [1.4.0] - 2026-12-19
 
 ### Added

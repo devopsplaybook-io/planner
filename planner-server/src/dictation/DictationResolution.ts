@@ -11,7 +11,6 @@ import { NotesDataList } from "../notes/NotesData";
 import { TaskTemplatesList } from "../tasktemplates/TaskTemplatesData";
 import { UsersDataList, UsersDataGet } from "../users/UsersData";
 import { DictationActionProposal, DictationActionType } from "./DictationLlm";
-import { DictationTelemetryRecordActionResolution } from "./DictationTelemetry";
 
 export type DictationEntityKind =
   | "project"
@@ -982,7 +981,6 @@ export function BuildActionPreviews(
         preview = unresolved(basePreview(index, action), "Unsupported action");
         break;
     }
-    DictationTelemetryRecordActionResolution(action.type, preview.status);
     return preview;
   });
 }

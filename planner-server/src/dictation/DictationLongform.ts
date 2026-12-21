@@ -28,9 +28,7 @@ import {
 } from "./Dictation";
 import {
   DictationTelemetryRecordChunk,
-  DictationTelemetryRecordError,
   DictationTelemetryRecordImport,
-  DictationTelemetryRecordJob,
   DictationTelemetryRecordSummary,
   DictationTelemetryStartSpan,
 } from "./DictationTelemetry";
@@ -792,7 +790,6 @@ export async function RunMeetingJob(jobId: string): Promise<void> {
       totalMs,
     });
     DictationNotifyJobChange(jobId);
-    DictationTelemetryRecordJob(record.source, "done", totalMs);
     DictationTelemetryRecordImport("done", totalMs, "meeting");
     root.setAttribute("dictation.status", "done");
     await DictationNotifyReady(jobId, record.userId, "meeting");
@@ -818,8 +815,6 @@ export async function RunMeetingJob(jobId: string): Promise<void> {
       totalMs,
     });
     DictationNotifyJobChange(jobId);
-    DictationTelemetryRecordError(record.source, "meeting");
-    DictationTelemetryRecordJob(record.source, "error", totalMs);
     DictationTelemetryRecordImport("error", totalMs, "meeting");
     root.setAttribute("dictation.status", "error");
   } finally {
