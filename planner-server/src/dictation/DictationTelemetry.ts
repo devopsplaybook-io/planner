@@ -18,17 +18,6 @@ export type { DictationJobSource };
  */
 
 let tracer: StandardTracer | null = null;
-let jobsCounter: Counter | null = null;
-let jobsDuration: Histogram | null = null;
-let stageDuration: Histogram | null = null;
-let queueDuration: Histogram | null = null;
-let errorsCounter: Counter | null = null;
-let modelPrepareCounter: Counter | null = null;
-let modelPrepareDuration: Histogram | null = null;
-let noSpeechCounter: Counter | null = null;
-let actionsProposedCounter: Counter | null = null;
-let actionsResolutionCounter: Counter | null = null;
-let actionsAppliedCounter: Counter | null = null;
 let actionsUndoCounter: Counter | null = null;
 let askCounter: Counter | null = null;
 let importJobsCounter: Counter | null = null;
@@ -36,7 +25,6 @@ let importDuration: Histogram | null = null;
 let chunksCounter: Counter | null = null;
 let chunkDuration: Histogram | null = null;
 let summaryDuration: Histogram | null = null;
-let notificationsSentCounter: Counter | null = null;
 let inboxConversionsCounter: Counter | null = null;
 
 export function DictationTelemetryInit(
@@ -44,45 +32,6 @@ export function DictationTelemetryInit(
   meterIn: StandardMeter,
 ): void {
   tracer = tracerIn;
-  jobsCounter = meterIn.createCounter("dictation.jobs", {
-    description: "Dictation and voice-comment jobs by source and final status",
-  });
-  jobsDuration = meterIn.createHistogram("dictation.job.duration", {
-    description: "End-to-end dictation job duration",
-    unit: "ms",
-  });
-  stageDuration = meterIn.createHistogram("dictation.stage.duration", {
-    description: "Duration of each dictation pipeline stage",
-    unit: "ms",
-  });
-  queueDuration = meterIn.createHistogram("dictation.queue.duration", {
-    description: "Time a job waited before its STT stage started",
-    unit: "ms",
-  });
-  errorsCounter = meterIn.createCounter("dictation.errors", {
-    description: "Dictation stage failures by source and stage",
-  });
-  modelPrepareCounter = meterIn.createCounter(
-    "stt.model.prepare",
-    { description: "Embedded STT model preparation outcomes" },
-  );
-  modelPrepareDuration = meterIn.createHistogram(
-    "stt.model.prepare.duration",
-    { description: "Embedded STT model preparation duration", unit: "ms" },
-  );
-  noSpeechCounter = meterIn.createCounter("stt.no_speech", {
-    description: "Recordings rejected because no speech was detected",
-  });
-  actionsProposedCounter = meterIn.createCounter("dictation.actions.proposed", {
-    description: "Action proposals returned by the actions stage, by type",
-  });
-  actionsResolutionCounter = meterIn.createCounter(
-    "dictation.actions.resolution",
-    { description: "Action preview resolution outcomes, by type" },
-  );
-  actionsAppliedCounter = meterIn.createCounter("dictation.actions.applied", {
-    description: "Action apply outcomes, by type",
-  });
   actionsUndoCounter = meterIn.createCounter("dictation.actions.undo", {
     description: "Action undo outcomes, by type",
   });
@@ -107,10 +56,6 @@ export function DictationTelemetryInit(
     description: "Long-form map-reduce summarization duration",
     unit: "ms",
   });
-  notificationsSentCounter = meterIn.createCounter(
-    "dictation.notifications.sent",
-    { description: "Dictation-ready push attempts, by result" },
-  );
   inboxConversionsCounter = meterIn.createCounter(
     "dictation.inbox.conversions",
     { description: "Inbox conversions, by target and result" },
@@ -183,76 +128,8 @@ function safe<T>(fn: () => T): void {
   }
 }
 
-export function DictationTelemetryRecordJob(
-  source: DictationJobSource,
-  status: string,
-  durationMs: number,
-): void {
-  safe(() => {
-    jobsCounter?.add(1, { source, status });
-    jobsDuration?.record(durationMs, { source, status });
-  });
-}
-
-export function DictationTelemetryRecordStage(
-  stage: string,
-  durationMs: number,
-  source: DictationJobSource,
-): void {
-  safe(() => stageDuration?.record(durationMs, { stage, source }));
-}
-
-export function DictationTelemetryRecordQueue(
-  durationMs: number,
-  source: DictationJobSource,
-): void {
-  safe(() => queueDuration?.record(durationMs, { source }));
-}
-
-export function DictationTelemetryRecordError(
-  source: DictationJobSource,
-  stage: string,
-): void {
-  safe(() => errorsCounter?.add(1, { source, stage }));
-}
-
-export function DictationTelemetryRecordModelPrepare(
-  model: string,
-  durationMs: number,
-  outcome: "ready" | "error",
-): void {
-  safe(() => {
-    modelPrepareCounter?.add(1, { model, outcome });
-    modelPrepareDuration?.record(durationMs, { model, outcome });
-  });
-}
-
-export function DictationTelemetryRecordNoSpeech(
-  source: DictationJobSource,
-): void {
-  safe(() => noSpeechCounter?.add(1, { source }));
-}
-
 // Action and question metrics carry type/intent/outcome attributes only:
 // never titles, names, transcripts, questions or answers.
-export function DictationTelemetryRecordActionProposed(type: string): void {
-  safe(() => actionsProposedCounter?.add(1, { type }));
-}
-
-export function DictationTelemetryRecordActionResolution(
-  type: string,
-  outcome: string,
-): void {
-  safe(() => actionsResolutionCounter?.add(1, { type, outcome }));
-}
-
-export function DictationTelemetryRecordActionApplied(
-  type: string,
-  outcome: string,
-): void {
-  safe(() => actionsAppliedCounter?.add(1, { type, outcome }));
-}
-
 export function DictationTelemetryRecordActionUndo(
   type: string,
   outcome: string,
@@ -293,13 +170,6 @@ export function DictationTelemetryRecordChunk(
 
 export function DictationTelemetryRecordSummary(durationMs: number): void {
   safe(() => summaryDuration?.record(durationMs));
-}
-
-export function DictationTelemetryRecordNotification(
-  result: "sent" | "skipped" | "error",
-  jobKind: string,
-): void {
-  safe(() => notificationsSentCounter?.add(1, { result, kind: jobKind }));
 }
 
 export function DictationTelemetryRecordConversion(

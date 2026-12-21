@@ -13,10 +13,7 @@ import {
   DictationSegment,
   DICTATION_SEGMENTS_MAX,
 } from "./DictationTypes";
-import {
-  DictationTelemetryRecordModelPrepare,
-  DictationTelemetryStartSpan,
-} from "./DictationTelemetry";
+import { DictationTelemetryStartSpan } from "./DictationTelemetry";
 
 const logger = console;
 
@@ -586,21 +583,10 @@ async function transcribe(
     undefined,
     { "stt.model": modelName, "stt.engine": "embedded" },
   );
-  const prepareStart = Date.now();
   try {
     await SttWhisperCppPrepareModel(config, modelName);
-    DictationTelemetryRecordModelPrepare(
-      modelName,
-      Date.now() - prepareStart,
-      "ready",
-    );
   } catch (error) {
     prepareSpan.fail(error);
-    DictationTelemetryRecordModelPrepare(
-      modelName,
-      Date.now() - prepareStart,
-      "error",
-    );
     throw error;
   } finally {
     prepareSpan.end();

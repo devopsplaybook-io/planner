@@ -43,16 +43,7 @@ import {
   DictationDataSetAudioState,
   DictationDataUpdate,
 } from "./DictationData";
-import {
-  DictationTelemetryRecordActionProposed,
-  DictationTelemetryRecordError,
-  DictationTelemetryRecordJob,
-  DictationTelemetryRecordNoSpeech,
-  DictationTelemetryRecordNotification,
-  DictationTelemetryRecordQueue,
-  DictationTelemetryRecordStage,
-  DictationTelemetryStartSpan,
-} from "./DictationTelemetry";
+import { DictationTelemetryStartSpan } from "./DictationTelemetry";
 import {
   DICTATION_INTERACTIVE_SOURCES,
   DictationSegment,
@@ -504,13 +495,12 @@ export async function DictationResumeJob(jobId: string): Promise<void> {
       record.targetLanguage,
       createdAt,
       root,
-      record.source,
       undefined,
       record.jobKind,
     );
   } catch (error) {
     root.fail(error);
-    await failJob(jobId, error, createdAt, record.source);
+    await failJob(jobId, error, createdAt);
   } finally {
     root.end();
   }
@@ -716,9 +706,7 @@ async function runDictationJob(
     const queueSpan = DictationTelemetryStartSpan("dictation.queue");
     queueSpan.setAttribute("dictation.queue_ms", queueMs);
     queueSpan.end();
-    DictationTelemetryRecordQueue(queueMs, source);
 
-    const sttStart = Date.now();
     let transcription: DictationAudioResult;
     try {
       transcription = await DictationTranscribeAudio(
@@ -732,7 +720,6 @@ async function runDictationJob(
       // success or failure
       await deleteAudioFile(audioFilePath);
     }
-    DictationTelemetryRecordStage("stt", Date.now() - sttStart, source);
     annotateConfidence(root, transcription.segments);
 
     await DictationDataUpdate(jobId, {
@@ -753,13 +740,12 @@ async function runDictationJob(
       options.targetLanguage ?? null,
       startedAt,
       root,
-      source,
       transcription,
       options.jobKind ?? "short",
     );
   } catch (error) {
     root.fail(error);
-    await failJob(jobId, error, startedAt, source);
+    await failJob(jobId, error, startedAt);
   } finally {
     await deleteAudioFile(audioFilePath);
     root.end();
@@ -818,7 +804,6 @@ async function runPostTranscription(
   targetLanguage: string | null,
   startedAt: number,
   root: ReturnType<typeof DictationTelemetryStartSpan>,
-  source: DictationJobSource,
   transcription?: DictationAudioResult,
   jobKind: DictationJobKind = "short",
 ): Promise<void> {
@@ -836,7 +821,6 @@ async function runPostTranscription(
     targetLanguage,
   );
   const polishMs = Date.now() - polishStart;
-  DictationTelemetryRecordStage("polish", polishMs, source);
   await DictationDataUpdate(jobId, {
     polishedText,
     polished,
@@ -897,12 +881,8 @@ async function runPostTranscription(
       actionsMs = Date.now() - actionsStart;
       actionsSpan.end();
     }
-    DictationTelemetryRecordStage("actions", actionsMs, source);
   }
   actions = actions.slice(0, MAX_ACTIONS);
-  for (const action of actions) {
-    DictationTelemetryRecordActionProposed(action.type);
-  }
 
   const totalMs = Date.now() - startedAt;
   await DictationDataUpdate(jobId, {
@@ -914,7 +894,6 @@ async function runPostTranscription(
     totalMs,
   });
   DictationNotifyJobChange(jobId);
-  DictationTelemetryRecordJob(source, "done", totalMs);
   root.setAttribute("dictation.status", "done");
   await DictationNotifyReady(jobId, userId, jobKind);
   logger.info(`[Dictation] Job ${jobId} done`);
@@ -922,7 +901,7 @@ async function runPostTranscription(
 
 /**
  * Best-effort "dictation ready" push. Never throws: a push failure must not
- * fail the job, and only ids/kinds reach telemetry.
+ * fail the job.
  */
 export async function DictationNotifyReady(
   jobId: string,
@@ -930,10 +909,9 @@ export async function DictationNotifyReady(
   jobKind: DictationJobKind,
 ): Promise<void> {
   try {
-    const sent = await NotificationsDictationReady(userId, { id: jobId, jobKind });
-    DictationTelemetryRecordNotification(sent ? "sent" : "skipped", jobKind);
+    await NotificationsDictationReady(userId, { id: jobId, jobKind });
   } catch {
-    DictationTelemetryRecordNotification("error", jobKind);
+    // Push is best effort
   }
 }
 
@@ -941,15 +919,10 @@ async function failJob(
   jobId: string,
   error: unknown,
   startedAt: number,
-  source: DictationJobSource,
 ): Promise<void> {
   const noSpeech = error instanceof SttNoSpeechError;
   const message = noSpeech ? NO_SPEECH_ERROR : GENERIC_ERROR;
   logger.error(`[Dictation] Job ${jobId} failed: ${(error as Error).message}`);
-  DictationTelemetryRecordError(source, "stt_or_pipeline");
-  if (noSpeech) {
-    DictationTelemetryRecordNoSpeech(source);
-  }
   await DictationDataUpdate(jobId, {
     status: "error",
     stage: null,
@@ -957,7 +930,6 @@ async function failJob(
     totalMs: Date.now() - startedAt,
   });
   DictationNotifyJobChange(jobId);
-  DictationTelemetryRecordJob(source, "error", Date.now() - startedAt);
 }
 
 async function deleteAudioFile(audioFilePath: string): Promise<void> {

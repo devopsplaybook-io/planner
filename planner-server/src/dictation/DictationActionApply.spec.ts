@@ -29,7 +29,6 @@ jest.mock("./DictationActionData", () => ({
 }));
 
 jest.mock("./DictationTelemetry", () => ({
-  DictationTelemetryRecordActionApplied: jest.fn(),
   DictationTelemetryRecordActionUndo: jest.fn(),
 }));
 

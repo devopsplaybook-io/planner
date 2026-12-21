@@ -48,7 +48,7 @@ All long-running work is persisted in the database and resumed after a restart. 
 - [x] `GET /api/dictation/jobs?limit=&source=` lists the user's recent jobs (default 20) for the "recent dictations" panel, optionally filtered by source (`dictation`, `voice_comment`, `inline`, `quick_capture` or `import`).
 - [x] Failures are graceful: an STT failure is surfaced to the client for retry; a polish or actions LLM failure falls back to the raw transcript and skips action proposals; a recording with no detectable speech after trimming is reported as `NO_SPEECH`.
 - [x] The dictation language can be set per request (`auto` by default, meaning engine-side detection; explicit languages are forwarded to the STT engine); the accepted language list comes from `DICTATION_LANGUAGES`.
-- [x] Per-stage timings (`queueMs`, `sttMs`, `polishMs`, `actionsMs`, `totalMs`, `audioDurationMs`) are stored with the job and exported as OpenTelemetry span attributes and metrics; transcript, audio and prompt content are never exported or logged.
+- [x] Per-stage timings (`queueMs`, `sttMs`, `polishMs`, `actionsMs`, `totalMs`, `audioDurationMs`) are stored with the job and exported as OpenTelemetry span attributes; transcript, audio and prompt content are never exported or logged.
 
 ### Server — Custom vocabulary, confidence and translation
 
@@ -226,11 +226,11 @@ All long-running work is persisted in the database and resumed after a restart. 
 
 ### Operations
 
-- [x] Dictation work is instrumented with OpenTelemetry spans and metrics (decode, STT, polish, actions, queue and total durations, job outcome, threads, model, engine); no audio/transcript/prompt content is exported.
-- [x] Structured preview/apply/undo, ask and custom phrases emit counters and spans with metadata only (action type, status, intent, counts); transcript, question, answer and phrase content are never logged or exported.
+- [x] Dictation work is instrumented with OpenTelemetry spans (decode, STT, model prepare, polish, actions, queue and job durations, job outcome, threads, model, engine); no audio/transcript/prompt content is exported. Retained content-free metrics cover long-form import jobs and duration, chunks and chunk duration, summary duration, inbox conversions, ask outcomes and action undo outcomes.
+- [x] Structured preview/apply, custom phrases, action undo and ask emit spans with metadata only (action type, status, intent, counts); action undo and read-only ask also emit counters with metadata only; preview/apply and custom phrase actions no longer emit counters. Transcript, question, answer and phrase content are never logged or exported.
 - [x] A repeatable benchmark harness (`planner-server/src/dictation/bench/BenchStt.ts`, `npm run bench:stt`) measures RTF, p50/p95 latency, peak RSS and optional WER for the production flags; results and model selection are documented in [`docs/dictation-benchmark.md`](../dictation-benchmark.md).
 - [x] The reference deployment runs the embedded engine with 2 CPU / 2 GiB limits (250m / 512Mi requests), sized from the benchmark.
-- [x] Inbox, import, chunking, summary and notification work emit content-free spans and counters (job id, source, kind, status, counts, durations, priority, chunk result, push result) and never export transcripts, summaries, decisions, action items, titles or file names.
+- [x] Inbox, import, chunking and summary work emit content-free spans and counters (job id, source, kind, status, counts, durations, priority, chunk result) and never export transcripts, summaries, decisions, action items, titles or file names.
 - [x] The feature is additive in `init-0029.sql` (SQLite and PostgreSQL): job kind, client id, archive state, meeting segments/summary/decisions/chunk progress, durable audio/retention, conversion state and the two user preferences; indexes back the inbox listing, client-id idempotency and kind/status recovery. Older servers ignore the new columns, so a rollback works once in-flight imports are drained.
 - [x] Single-replica assumption is explicit: the STT two-lane scheduler, the per-user single-flight checks and the meeting worker are in-process. Jobs are durable and resume after a restart, but a multi-replica deployment would need a shared queue and coordination (out of scope).
 - [x] Tests cover chunk-plan splitting/coverage, silence parsing, progress/revision persistence, restart resume, summary bounds, import limits and idempotency, inbox filters/pagination/permissions/archive/delete/conversion, badge counts, notification gating and content-free payloads, the interactive-before-batch scheduler, and the IndexedDB queue bounds/flush plus the inbox store on the web side. Telemetry helpers only accept scalar metadata (ids, kinds, statuses, counts, durations), so transcript or audio content cannot be attached to a span or metric.
@@ -239,4 +239,4 @@ All long-running work is persisted in the database and resumed after a restart. 
 
 ## Implementation Status
 
-`[x]` = Done &ensp; `[~]` = Partial &ensp; `[ ]` = Not Started &ensp; | &ensp; Last spec review: 2026-12-02
+`[x]` = Done &ensp; `[~]` = Partial &ensp; `[ ]` = Not Started &ensp; | &ensp; Last spec review: 2026-12-21

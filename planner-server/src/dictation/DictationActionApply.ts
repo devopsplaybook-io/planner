@@ -14,10 +14,7 @@ import {
   DictationActionPreview,
   LoadDictationResolutionContext,
 } from "./DictationResolution";
-import {
-  DictationTelemetryRecordActionApplied,
-  DictationTelemetryRecordActionUndo,
-} from "./DictationTelemetry";
+import { DictationTelemetryRecordActionUndo } from "./DictationTelemetry";
 import { ProjectsDataGet } from "../projects/ProjectsData";
 import {
   isProjectItemVisible,
@@ -724,7 +721,6 @@ export async function ApplyDictationActions(
         status: "applied",
         targetId: outcome.targetId,
       });
-      DictationTelemetryRecordActionApplied(type, "applied");
     } catch (error) {
       const message = boundedError(error);
       await DictationActionDataInsert({
@@ -742,7 +738,6 @@ export async function ApplyDictationActions(
         status: "failed",
         error: message,
       });
-      DictationTelemetryRecordActionApplied(type, "failed");
     }
   }
   return { requestId: boundedRequestId, alreadyApplied: false, results };
