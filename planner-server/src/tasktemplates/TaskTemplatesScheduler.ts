@@ -47,7 +47,9 @@ function serializeTemplateOperation<T>(
 /**
  * Registers the cron job of one template. Does nothing for templates
  * without a schedule. Any previous job of the same template is stopped
- * first, so scheduling is idempotent.
+ * first, so scheduling is idempotent. An expression node-cron refuses
+ * (4.7 rejects some that 4.6 accepted) is logged and skipped: it must not
+ * abort the startup scheduling of the remaining templates.
  */
 function scheduleTemplate(template: TaskTemplate): void {
   if (!template.scheduleCron) {
@@ -55,13 +57,21 @@ function scheduleTemplate(template: TaskTemplate): void {
   }
   jobs.get(template.id)?.destroy();
   jobs.delete(template.id);
-  const task = cron.schedule(template.scheduleCron, () => {
-    createScheduledInstance(template.id).catch((error) =>
-      logger.error(
-        `[TaskTemplates] Scheduled creation failed for template ${template.id}: ${error.message}`,
-      ),
+  let task: cron.ScheduledTask;
+  try {
+    task = cron.schedule(template.scheduleCron, () => {
+      createScheduledInstance(template.id).catch((error) =>
+        logger.error(
+          `[TaskTemplates] Scheduled creation failed for template ${template.id}: ${error.message}`,
+        ),
+      );
+    });
+  } catch (error) {
+    logger.error(
+      `[TaskTemplates] Rejecting schedule "${template.scheduleCron}" of template ${template.id}: ${(error as Error).message}`,
     );
-  });
+    return;
+  }
   jobs.set(template.id, task);
 }
 

@@ -58,10 +58,10 @@ extraVolumeMounts:
 
 extraInitContainers:
   - name: init
-    image: busybox:1.36
+    image: busybox:1.38
     command: ["/bin/true"]
 
 extraContainers:
   - name: sidecar
-    image: busybox:1.36
+    image: busybox:1.38
     command: ["sleep", "infinity"]

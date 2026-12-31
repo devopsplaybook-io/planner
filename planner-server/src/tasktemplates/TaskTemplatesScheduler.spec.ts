@@ -75,6 +75,27 @@ describe("TaskTemplatesSchedulerInit", () => {
     expect(TaskTemplatesSchedulerJobs().has("t1")).toBe(true);
     expect(TaskTemplatesSchedulerJobs().has("t2")).toBe(false);
   });
+
+  it("should keep scheduling the other templates when one expression is refused", async () => {
+    (TaskTemplatesList as jest.Mock).mockResolvedValue([
+      makeTemplate({ id: "t1", scheduleCron: "0* * * * *" }),
+      makeTemplate({ id: "t2", scheduleCron: "0 9 * * 1" }),
+    ]);
+    (cron.schedule as jest.Mock).mockImplementation((expression: string) => {
+      if (expression === "0* * * * *") {
+        throw new Error("Expression not recognised as a cron pattern");
+      }
+      return { destroy: jest.fn() };
+    });
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    await TaskTemplatesSchedulerInit();
+    expect(TaskTemplatesSchedulerJobs().has("t1")).toBe(false);
+    expect(TaskTemplatesSchedulerJobs().has("t2")).toBe(true);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Rejecting schedule"),
+    );
+    error.mockRestore();
+  });
 });
 
 describe("TaskTemplatesSchedulerRefresh", () => {
