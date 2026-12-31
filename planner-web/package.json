@@ -17,28 +17,28 @@
     "@eslint/js": "^10.0.1",
     "@nuxt/eslint-config": "^1.17.0",
     "@vite-pwa/nuxt": "^1.1.1",
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.6.0",
     "eslint": "^10.17.0",
     "jsdom": "^31.3.0",
     "nuxt": "^4.7.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.76.0",
+    "typescript-eslint": "^8.79.0",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.1",
-    "@devopsplaybook.io/common-utils": "^2.24.0"
+    "vue-tsc": "^3.4.5",
+    "@devopsplaybook.io/common-utils": "^2.25.0"
   },
   "dependencies": {
-    "@devopsplaybook.io/common-web": "^0.19.2",
-    "@pinia/nuxt": "^1.0.3",
+    "@devopsplaybook.io/common-web": "^0.23.2",
+    "@pinia/nuxt": "^1.0.4",
     "@vueuse/core": "^15.1.0",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "bootstrap-icons": "^1.13.2",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.3",
     "jwt-decode": "^4.0.0",
-    "marked": "^18.4.1",
+    "marked": "^18.4.5",
     "mitt": "^3.0.1",
     "pdfjs-dist": "^6.5.438",
-    "pinia": "^4.1.0"
+    "pinia": "^4.1.1"
   }
 }

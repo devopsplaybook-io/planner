@@ -2,8 +2,8 @@ apiVersion: v2
 name: planner
 description: Planner — task and project management application (Fastify API + Nuxt SPA, single container)
 type: application
-version: 0.2.1
-appVersion: "1.2.1"
+version: 0.2.2
+appVersion: "1.5.1"
 license: MIT
 home: https://github.com/devopsplaybook-io/planner
 sources:

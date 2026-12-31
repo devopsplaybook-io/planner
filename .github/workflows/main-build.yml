@@ -8,7 +8,7 @@ on:
 
 jobs:
   merge-build:
-    uses: devopsplaybook-io/common-utils/.github/workflows/reusable-merge-build.yml@5e114a6bda3536245d0df593a638683a75ede394
+    uses: devopsplaybook-io/common-utils/.github/workflows/reusable-merge-build.yml@ba0cf4cc9ad025b3e00164ae78f86c41f2774f7d
     with:
       node_app_directories: '["planner-server","planner-web"]'
     secrets:

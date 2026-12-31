@@ -5,6 +5,80 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-31
+
+### Changed
+
+- Dependency refresh for both applications: `@devopsplaybook.io/common-utils`
+  2.25.0, `@devopsplaybook.io/otel-utils` 1.22.2,
+  `@devopsplaybook.io/otel-utils-fastify` 1.16.0, `@fastify/compress` 9.4.3,
+  `@fastify/rate-limit` 11.3.1, `axios` 1.23.0, `fastify` 5.12.10, `node-cron`
+  4.7.0, `typescript` 7.1.2, `oxlint` 1.100.0, `@swc/core` 1.16.32 and `tsx`
+  4.23.18 on the server; `@devopsplaybook.io/common-web` 0.23.2,
+  `@devopsplaybook.io/common-utils` 2.25.0, `axios` 1.23.0, `pinia` 4.1.1,
+  `@pinia/nuxt` 1.0.4, `marked` 18.4.5, `dompurify` 3.5.3, `vue-tsc` 3.4.5,
+  `typescript-eslint` 8.79.0 and `@vitejs/plugin-vue` 6.1.2 on the web. Every
+  update stays within the declared major of each package.
+- Shared-library behaviour picked up by the server: common-utils 2.25 defaults
+  to the new `DB_TELEMETRY_MODE=parented` policy, so parentless DB calls no
+  longer emit one root trace per call (slow or failing ones still do,
+  backdated); `AuthGetLiveUser` and API-token resolution now create child spans
+  only under an existing request span. otel-utils-fastify 1.16 adds opt-in
+  slow-list deferred request tracing; otel-utils 1.22.2 is dependencies only.
+  The Planner session policy is unaffected: the server keeps its own `Auth` and
+  does not use `ConfigBase`.
+- `TaskTemplatesScheduler.scheduleTemplate` now logs and skips a stored
+  schedule that `node-cron` refuses instead of throwing: 4.7 rejects several
+  malformed expressions 4.6 accepted (`0* * * * *`, `0 25-2 * * *`,
+  `0 0 1 JanFeb *`), and one legacy task-template row must not abort the
+  startup scheduling of the others. Routes keep validating new expressions with
+  `cron.validate`, and the shipped schedules (`*/15 * * * *` for the due-date
+  sweep, `0 0 * * *` for recommendations) are unaffected.
+- Overrides: `@fastify/static > minimatch` floor `^11.0.13` → `^11.0.31`
+  (clears the minimatch globparts-amplification DoS and `escape()` advisories in
+  the static-file chain). `follow-redirects` `^1.16.3`, `cross-spawn` `^7.1.2`
+  and `@fastify/static > glob` `^14.0.9` are already the newest of their lines.
+- Non-breaking lockfile fixes from `npm audit fix`: `semver` 7.8.5 → 7.8.6 and
+  the `@babel` `semver` 6.3.1 → 6.3.2 backport (range-parsing ReDoS), `js-yaml`
+  3.15.2 → 3.15.3, `glob` 13.0.6 → 13.0.7 on the server; `node-forge` 1.4.4 →
+  1.7.0, `tar` 7.5.21 → 7.5.24, `postcss-selector-parser` 7.1.6 → 7.2.1,
+  `readdir-glob` 3.0.0 → 3.0.1 and the `minimatch` 11.0.31 floors on the web.
+  `npm audit --omit=dev` keeps a single unfixed server chain (`@fastify/static`
+  → `glob` 14) and the residual web findings are build-time chains pinned by
+  their parents.
+- CI: the pinned `common-utils` PR Verify and Main Build workflows move
+  `5e114a6` → `ba0cf4c` (the workflow files are identical between the two
+  commits; the pin now tracks current `main`). `actions/checkout@v7.0.1`,
+  `actions/setup-node@v7.2.0`, `azure/setup-helm@v5.1.0`, the pinned Helm
+  `v3.22.2` and kubeconform `v0.8.0` are already the latest of their lines.
+- Helm chart: chart `version` 0.2.1 → 0.2.2 with `appVersion` 1.2.1 → 1.5.1, so
+  the default image tag tracks the released application again. The chart CI
+  fixture images move to `busybox:1.38`.
+
+### Not upgraded
+
+- `typescript` stays at `^6.0.3` in `planner-web`: `vue-tsc` 3.4.5 depends on
+  `@volar/typescript` 2.5.0-alpha.3, which still requires `typescript <7` (7.x
+  drops the `typescript/lib/tsc` entry point `nuxt typecheck` resolves), and
+  `typescript-eslint` 8.79.0 requires `typescript >=4.8.4 <6.1.0`.
+  `@devopsplaybook.io/common-web` 0.23.2 stays on 6.0.3 for the same reason.
+- `@vite-pwa/nuxt` stays at `^1.1.1`: v2.0.5 still migrates the module to
+  `unplugin-pwa` and exposes no `workbox.importScripts` option (no occurrence of
+  the key in the published package, which is how `sw-push.js` is attached to the
+  generated service worker for Web Push and the `share_target` audio import).
+  Adopting v2 means rewriting the worker as an `injectManifest` source, which is
+  a separate change with a browser-side validation step.
+- Docker: `node:26-alpine` is already the latest build — it resolves to
+  `26.15.1-alpine3.25` (verified by digest), and Node 27 is not yet an LTS
+  release. `whisper.cpp` `v1.9.6` is still the latest release.
+- Helm 4 (`v4.3.3`) is not adopted for the CI tool pin: it strictly parses
+  `Chart.yaml` and warns `unknown field "license"` on both charts, and it pads
+  `helm template` output with extra blank lines. Production renders with Helm 3
+  (Flux), so moving the chart to Helm 4 metadata is a separate migration.
+- The `postgres:16-alpine` test service stays on the deployed major 16 (the
+  rolling tag already resolves to the newest 16.x patch, 16.16); bumping it is a
+  database upgrade decision, not a dependency refresh.
+
 ## [1.5.0] - 2026-12-21
 
 ### Changed
