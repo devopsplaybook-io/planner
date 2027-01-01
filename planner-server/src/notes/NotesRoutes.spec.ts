@@ -24,6 +24,7 @@ import { ProjectsDataGet } from "../projects/ProjectsData";
 import { permissionDeniedMessage } from "../projects/ProjectVisibility";
 import { Note } from "../model/Note";
 import { Project, ProjectUserAccess } from "../model/Project";
+import { MAX_COMMENT_LENGTH } from "../utils/Validation";
 
 jest.mock("fs-extra");
 
@@ -675,13 +676,46 @@ describe("NotesRoutes project visibility", () => {
     const tooLong = await app.inject({
       method: "POST",
       url: `/${note.id}/comments`,
-      payload: { text: "x".repeat(10001) },
+      payload: { text: "x".repeat(MAX_COMMENT_LENGTH + 1) },
     });
     expect(tooLong.statusCode).toBe(400);
     expect(tooLong.json().error).toBe(
-      "Invalid: text (must be at most 10000 characters)",
+      `Invalid: text (must be at most ${MAX_COMMENT_LENGTH} characters)`,
     );
     expect(addNoteComment).not.toHaveBeenCalled();
+  });
+
+  it("should accept note comments at MAX_COMMENT_LENGTH on add and edit", async () => {
+    const note = makeNote(publicProject);
+    (NotesDataGet as jest.Mock).mockResolvedValue(note);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    (getNoteComment as jest.Mock).mockResolvedValue({
+      id: "comment-1",
+      userId: "user-1",
+      text: "hi",
+    });
+    const atLimit = "x".repeat(MAX_COMMENT_LENGTH);
+    const post = await app.inject({
+      method: "POST",
+      url: `/${note.id}/comments`,
+      payload: { text: atLimit },
+    });
+    expect(post.statusCode).toBe(201);
+    const put = await app.inject({
+      method: "PUT",
+      url: `/${note.id}/comments/comment-1`,
+      payload: { text: atLimit },
+    });
+    expect(put.statusCode).toBe(200);
+    const overLimit = await app.inject({
+      method: "PUT",
+      url: `/${note.id}/comments/comment-1`,
+      payload: { text: "x".repeat(MAX_COMMENT_LENGTH + 1) },
+    });
+    expect(overLimit.statusCode).toBe(400);
+    expect(overLimit.json().error).toBe(
+      `Invalid: text (must be at most ${MAX_COMMENT_LENGTH} characters)`,
+    );
   });
 
   it("should serve MP3 files inline as audio/mpeg", async () => {

@@ -260,7 +260,9 @@ describe("validateCommentText", () => {
     );
     expect(() =>
       validateCommentText("a".repeat(MAX_COMMENT_LENGTH + 1)),
-    ).toThrow("Invalid: text");
+    ).toThrow(
+      `Invalid: text (must be at most ${MAX_COMMENT_LENGTH} characters)`,
+    );
   });
 });
 
@@ -3583,6 +3585,46 @@ describe("TasksRoutes project permission levels", () => {
     }
     expect(addComment).not.toHaveBeenCalled();
     expect(updateComment).not.toHaveBeenCalled();
+  });
+
+  it("should accept a comment at MAX_COMMENT_LENGTH and reject one over it on add and edit", async () => {
+    const project = projectWithLevel("comment");
+    const task = makeTask(project);
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    (getComment as jest.Mock).mockResolvedValue({
+      id: "comment-1",
+      userId: "user-1",
+      text: "hi",
+    });
+    const atLimit = "a".repeat(MAX_COMMENT_LENGTH);
+    const post = await app.inject({
+      method: "POST",
+      url: `/${task.id}/comments`,
+      payload: { text: atLimit },
+    });
+    expect(post.statusCode).toBe(201);
+    expect(post.json().text).toBe(atLimit);
+    const put = await app.inject({
+      method: "PUT",
+      url: `/${task.id}/comments/comment-1`,
+      payload: { text: atLimit },
+    });
+    expect(put.statusCode).toBe(200);
+    for (const method of ["POST", "PUT"] as const) {
+      const res = await app.inject({
+        method,
+        url:
+          method === "POST"
+            ? `/${task.id}/comments`
+            : `/${task.id}/comments/comment-1`,
+        payload: { text: "a".repeat(MAX_COMMENT_LENGTH + 1) },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe(
+        `Invalid: text (must be at most ${MAX_COMMENT_LENGTH} characters)`,
+      );
+    }
   });
 
   it("should let a comment user edit and delete their own comment", async () => {

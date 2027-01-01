@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2027-01-01
+
+### Changed
+
+- Comment bodies for tasks, task templates and notes may now be up to
+  50,000 characters instead of 10,000, aligned with the task description
+  limit.
+
 ## [1.7.0] - 2027-01-01
 
 ### Changed
