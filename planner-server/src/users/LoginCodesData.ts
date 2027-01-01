@@ -12,8 +12,8 @@ import {
   LoginCodeRotateInput,
 } from "@devopsplaybook.io/common-utils/users/login-codes";
 import {
+  DbUtilsAdvisoryXactLock,
   DbUtilsExecSQL,
-  DbUtilsGetType,
   DbUtilsIsUniqueViolation,
   DbUtilsQuerySQL,
   DbUtilsTransaction,
@@ -106,7 +106,9 @@ const SQL = {
     `WHERE "id" = ? AND "status" = 'pending' AND ("codeHash" = ? OR ("previousCodeHash" = ? AND "previousCodeExpiresAt" > ?))`,
   CONSUME:
     `UPDATE "${LOGIN_CODES_TABLE}" SET "status" = 'consumed', "consumedAt" = ?, "updatedAt" = ? ` +
-    `WHERE "requestTokenHash" = ? AND "status" = 'approved'`,
+    `WHERE "requestTokenHash" = ? AND "status" = 'approved' ` +
+    `AND "approvedByUserId" IS NOT NULL ` +
+    `AND EXISTS (SELECT 1 FROM "users" WHERE "id" = "${LOGIN_CODES_TABLE}"."approvedByUserId")`,
   CANCEL:
     `UPDATE "${LOGIN_CODES_TABLE}" SET "status" = 'cancelled', "updatedAt" = ? ` +
     `WHERE "requestTokenHash" = ? AND "status" = 'pending'`,
@@ -158,12 +160,8 @@ export function LoginCodesDataCreateStore(): LoginCodesStore {
     async create(input: LoginCodeCreateInput): Promise<LoginCodeCreateResult> {
       try {
         return await DbUtilsTransaction(async (): Promise<LoginCodeCreateResult> => {
-          if (DbUtilsGetType() === "postgres") {
-            // Serialize the count-then-insert pair across replicas.
-            await query("SELECT pg_advisory_xact_lock(hashtext(?))", [
-              LOGIN_CODES_CREATE_LOCK_KEY,
-            ]);
-          }
+          // Serialize the count-then-insert pair across replicas.
+          await DbUtilsAdvisoryXactLock(LOGIN_CODES_CREATE_LOCK_KEY);
           const changes = await exec(SQL.INSERT_IF_BELOW_PENDING_CAP, [
             input.id,
             input.requestTokenHash,

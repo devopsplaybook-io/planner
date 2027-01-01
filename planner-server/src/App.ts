@@ -4,19 +4,16 @@ import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { watchFile, readJsonSync } from "fs-extra";
 import * as path from "path";
-import { Config } from "./Config";
+import { Config, ParseTrustProxy } from "./Config";
 import { DbUtilsInit } from "./utils/DbUtils";
 import { formatLocalDate } from "./utils/DateUtils";
 import { RunMigrations } from "./DbMigrations";
 import { AuthInit, AuthGetUserSession } from "./users/Auth";
 import { ApiKeysDataBackfillHashes } from "./users/ApiKeysData";
-import {
-  LoginRateLimiterStartSweep,
-  UsersRoutes,
-} from "./users/UsersRoutes";
+import { UsersRoutes } from "./users/UsersRoutes";
+import { LoginRateLimiterStartSweep } from "./users/LoginRateLimiter";
 import { UsersDataList } from "./users/UsersData";
-import { LoginCodesRoutes } from "@devopsplaybook.io/common-utils/users/login-codes";
-import { LoginCodesBuildRoutesOptions } from "./users/LoginCodes";
+import { LoginCodesRegisterRoutes } from "./users/LoginCodes";
 import { ProjectsRoutes } from "./projects/ProjectsRoutes";
 import { ProjectsDataAdd, ProjectsDataList } from "./projects/ProjectsData";
 import { Project } from "./model/Project";
@@ -126,6 +123,7 @@ Promise.resolve()
       logger: {
         level: "error",
       },
+      trustProxy: ParseTrustProxy(config.TRUST_PROXY),
     });
 
     // Unexpected failures must not leak driver codes or internal messages to
@@ -275,7 +273,7 @@ Promise.resolve()
     // limits instead of re-registering the plugin.
     await fastify.register(
       async (instance) => {
-        await LoginCodesRoutes(instance, LoginCodesBuildRoutesOptions(config));
+        await LoginCodesRegisterRoutes(instance, config);
       },
       { prefix: "/api/users/login-codes" },
     );

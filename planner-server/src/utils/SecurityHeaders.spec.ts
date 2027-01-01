@@ -72,6 +72,8 @@ describe("SecurityHeadersBuildCsp", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("script-src-attr 'none'");
     expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("img-src 'self' data: blob:");
+    expect(csp).not.toContain("img-src 'self' data: blob: https:");
     expect(csp).not.toContain("'unsafe-eval'");
   });
 
@@ -126,6 +128,9 @@ describe("SecurityHeadersRegister", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     expect(res.headers["referrer-policy"]).toBe("no-referrer");
     expect(res.headers["x-frame-options"]).toBe("DENY");
+    expect(res.headers["strict-transport-security"]).toBe(
+      "max-age=31536000; includeSubDomains",
+    );
     const csp = res.headers["content-security-policy"] as string;
     expect(csp).toContain(`'${importMapHash}'`);
     expect(csp).toContain(`'${configHash}'`);
@@ -143,6 +148,24 @@ describe("SecurityHeadersRegister", () => {
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
   });
 
+  it("should keep a route's own HSTS header", async () => {
+    const own = Fastify();
+    await SecurityHeadersRegister(own, dir);
+    own.get("/", async (_req, reply) =>
+      reply
+        .header("Strict-Transport-Security", "max-age=60")
+        .type("text/html")
+        .send(fixtureHtml),
+    );
+    await own.ready();
+    try {
+      const res = await own.inject({ method: "GET", url: "/" });
+      expect(res.headers["strict-transport-security"]).toBe("max-age=60");
+    } finally {
+      await own.close();
+    }
+  });
+
   it("should add no CSP to non-HTML responses", async () => {
     const pdf = await app.inject({ method: "GET", url: "/pdf" });
     expect(pdf.headers["content-security-policy"]).toBeUndefined();
@@ -150,5 +173,37 @@ describe("SecurityHeadersRegister", () => {
     const json = await app.inject({ method: "GET", url: "/json" });
     expect(json.headers["content-security-policy"]).toBeUndefined();
     expect(json.headers["x-frame-options"]).toBe("DENY");
+  });
+
+  it("should retry the web build scan until HTML files appear", async () => {
+    const lateDir = path.join(
+      os.tmpdir(),
+      `planner-csp-late-${Date.now()}`,
+    );
+    const late = Fastify();
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await SecurityHeadersRegister(late, lateDir);
+      late.get("/", async (_req, reply) =>
+        reply.type("text/html").send(fixtureHtml),
+      );
+      await late.ready();
+
+      const before = await late.inject({ method: "GET", url: "/" });
+      const beforeCsp = before.headers["content-security-policy"] as string;
+      expect(beforeCsp).toContain("script-src 'self' 'wasm-unsafe-eval';");
+
+      await fs.ensureDir(lateDir);
+      await fs.writeFile(path.join(lateDir, "index.html"), fixtureHtml);
+
+      const after = await late.inject({ method: "GET", url: "/" });
+      const afterCsp = after.headers["content-security-policy"] as string;
+      expect(afterCsp).toContain(`'${importMapHash}'`);
+      expect(afterCsp).toContain(`'${configHash}'`);
+    } finally {
+      warn.mockRestore();
+      await late.close();
+      await fs.remove(lateDir);
+    }
   });
 });

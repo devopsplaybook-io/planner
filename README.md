@@ -86,12 +86,24 @@ Configuration can be provided via a JSON configuration file (e.g., using a Confi
 | DATA_DIR              | Data directory                                       | /data               | Config file or environment variable |
 | DEV_MODE              | Skip the JWT_KEY requirement (local development)     | `false`             | Environment variable                |
 | JWT_KEY               | JWT signing key (required; refuses empty or `"dev"`) |                     | Config file or environment variable |
-| JWT_VALIDITY_DURATION | JWT token validity duration in seconds               | `2592000` (30 days) | Config file or environment variable |
+| JWT_VALIDITY_DURATION | JWT sliding session validity in seconds                | `2592000` (30 days) | Config file or environment variable |
+| JWT_SESSION_MAX_DURATION | Absolute session lifetime cap in seconds (never below `JWT_VALIDITY_DURATION`) | `7776000` (90 days) | Config file or environment variable |
+| TRUST_PROXY           | Fastify `trustProxy`: `true`/`false` or comma-separated trusted proxies (`loopback`, `linklocal`, `uniquelocal`, IPs/CIDRs) | `loopback,linklocal,uniquelocal` | Config file or environment variable |
 | TZ                    | Server timezone (IANA name, e.g. `Europe/Paris`)     | `UTC`               | Environment variable                |
 
-Sessions follow the [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md) with one deviation: the token lives 30 days (`JWT_VALIDITY_DURATION` = `2592000`) and this app has **no absolute cap** — `Auth` signs `exp = now + validity` and the config exposes no `JWT_SESSION_MAX_DURATION`. The client reissues the token on startup through `POST /api/users/session`. `Config.spec.ts` pins the literal effective value. An API key authenticates API requests but is never exchanged for a JWT session: `POST /api/users/session` only mints a token for an interactive JWT session or a successful name/password login. Clients that only need their identity (API-key agents, scripts) use the read-only `GET /api/users/me`, which resolves the caller from either credential and never mints a token.
+Sessions follow the [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md): 30-day sliding validity (`JWT_VALIDITY_DURATION` = `2592000`) with a 90-day absolute cap (`JWT_SESSION_MAX_DURATION` = `7776000`). Every issued token carries a `sessionStartedAt` claim; its `exp` is `min(now + JWT_VALIDITY_DURATION, sessionStartedAt + JWT_SESSION_MAX_DURATION)`, and a renewal through `POST /api/users/session` keeps the original `sessionStartedAt`, so a session cannot be extended forever by refreshing it. Tokens issued before the cap existed (no claim) stay valid until their current expiry and acquire the cap on first renewal. The client reissues the token on startup through `POST /api/users/session`. An API key authenticates API requests but is never exchanged for a JWT session: `POST /api/users/session` only mints a token for an interactive JWT session or a successful name/password login. Clients that only need their identity (API-key agents, scripts) use the read-only `GET /api/users/me`, which resolves the caller from either credential and never mints a token.
 
 > **JWT_KEY is mandatory**: the server refuses to start when `JWT_KEY` is empty or set to the placeholder `"dev"` (unless `DEV_MODE=true`). Generate one with `openssl rand -hex 32` and provide it via a Secret / environment variable. To rotate it, change the value and restart the server: all user sessions are invalidated (API keys are unaffected).
+
+### Trusted proxy (`TRUST_PROXY`)
+
+`TRUST_PROXY` configures Fastify's `trustProxy` so `req.ip` is the real client address behind an ingress or reverse proxy (used by login/password rate limiters, login-code rate limits and audit event IPs). The default `loopback,linklocal,uniquelocal` trusts `X-Forwarded-For` from loopback and private/cluster proxy addresses only; a direct client cannot spoof its IP. Set `TRUST_PROXY=false` when the server is exposed directly without a proxy, or list the actual proxy hops/subnets (for example `10.0.0.1,10.1.0.0/16`).
+
+### Configuration reload
+
+The server can reload `config.json` at runtime (`Config.reload()`). The new file is parsed and validated on a snapshot (including the mandatory `JWT_KEY` check) before it is published atomically; a failing reload logs the error and leaves the previous configuration intact. Configuration changes are also overridden by environment variables, as at startup.
+
+Some settings are read only at startup and cannot be changed by a reload: the Fastify port and `trustProxy` (`API_PORT`, `TRUST_PROXY`), multipart size (`ATTACHMENT_MAX_SIZE`), CORS (`CORS_POLICY_ORIGIN`), database/data directories (`DATABASE_TYPE`, `DATA_DIR`, `TMP_DIR`), `DEV_MODE`, every `LOGIN_CODE_*` setting (they are snapshotted when the login-code routes are registered and the library caches the HMAC key on first use) and the route rate-limit maxima `RATE_LIMIT_LLM_IMPROVE_MAX`, `RATE_LIMIT_LLM_REGENERATE_MAX`, `RATE_LIMIT_DICTATION_MAX`, `RATE_LIMIT_DICTATION_IMPORT_MAX` and `RATE_LIMIT_DICTATION_ASK_MAX` (captured at route registration). Changing one of them during a reload logs `[Config] <FIELD> changed but is only applied at startup; restart required`; restart the server to apply it.
 
 ## Timezone
 
@@ -215,11 +227,20 @@ VAPID keys are read from the environment when both `WEB_PUSH_VAPID_PUBLIC_KEY` a
 | `WEB_PUSH_VAPID_PUBLIC_KEY`  | VAPID public key (base64url), overrides the generated one           |                                |
 | `WEB_PUSH_VAPID_PRIVATE_KEY` | VAPID private key (base64url), overrides the generated one          |                                |
 
+## API Keys
+
+Each user has at most one API key, created, rotated or revoked from Settings → Profile (admins can also manage another user's key from the Users admin tab). Creating a new key replaces the previous one in a single transaction.
+
+- **Management requires an interactive session**: `POST`/`DELETE /api/users/api-key` (own key) and `POST`/`DELETE /api/users/:id/api-key` (admin) only accept an interactive JWT session. A request authenticated with an API key gets `403 Access Denied`, so a long-lived key cannot mint, rotate or revoke keys. Reading (`GET /api/users/api-key`, `GET /api/users/:id/api-key`) still accepts either credential.
+- **Expiry**: `expiresAt` is optional; omit it (or send `null`/`""`) for a key without expiry. When provided it must be a valid ISO date in the future, otherwise the server answers `400 Invalid: expiresAt`. Stored keys whose expiry is malformed or already past are rejected when authenticating.
+- **Usage**: send the key in the `x-api-key` header. API keys keep working for read/admin API routes and the calendar feed; they are never exchanged for a JWT session.
+
 ## Calendar Feed
 
 Planner exposes a subscribable ICS calendar feed of your task due dates at `GET /api/users/calendar.ics`, so Planner due dates appear in Google Calendar, Apple Calendar or Outlook without manual entry. Subscribe from Settings → Profile (Calendar Feed section): copy the https or webcal URL right after generating or regenerating your API key, then add it as a calendar subscription ("From URL" in Google Calendar).
 
-- **Authentication**: the feed uses your per-user API key, sent either via the `x-api-key` header or via the `?apiKey=` query parameter (calendar clients cannot send custom headers).
+- **Authentication**: the feed uses your per-user API key, preferably via the `x-api-key` header; for calendar clients that cannot send custom headers, the `?apiKey=` query parameter is also accepted (scoped to this route only).
+- **Caching**: every response (including 401/403) carries `Cache-Control: private, no-store` and `Pragma: no-cache`, so proxies and browsers never retain the subscription URL or calendar contents.
 - **The feed URL contains your API key — treat it like a password.** Regenerating the key (Settings → Profile) revokes every calendar subscribed with the previous URL.
 - **Visibility**: you only get tasks from projects you can see (admins see everything); Done tasks stay in the feed for 30 days after their last update, matching the dashboard.
 - **Size limit**: the feed is bounded to the 1000 tasks with the nearest due dates, so accounts with very many due tasks receive a truncated (nearest-first) feed instead of an unbounded response.
@@ -229,7 +250,7 @@ Planner exposes a subscribable ICS calendar feed of your task due dates at `GET 
 
 Planner implements the cross-device "login with a code" standard from [common-utils](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/login-with-code.md). A device without a session opens the login page, clicks **Use a code instead**, and shows an 8-character code that rotates every 30 seconds. On a device where the user is already signed in, they open Settings → Profile → **Authorize a device**, type the code, review the requesting device (parsed browser/OS label and user agent), and approve. The new device then polls the request, redeems the session exactly once and lands on the dashboard.
 
-- **Security**: codes and request tokens are stored only as HMAC hashes (keyed by `JWT_KEY`), never logged, and never included in audit events. A code is single-use, one approval wins, five code submissions exhaust a request, and only interactive JWT sessions can approve — API keys are rejected with `403`. The request table has no foreign key on the approver, so deleting a user cannot invalidate pending requests.
+- **Security**: codes and request tokens are stored only as HMAC hashes (keyed by `JWT_KEY`), never logged, and never included in audit events. A code is single-use, one approval wins, five code submissions exhaust a request, and only interactive JWT sessions can approve — API keys are rejected with `403`. The request table has no foreign key on the approver; redemption re-checks that the approving user still exists and fails closed (`approver_missing`, no session issued) if the user was deleted.
 - **Persistence**: state lives in the `users_login_codes` table (migration `init-0030`), so the flow works across replicas without Redis. A lazy cleanup removes rows older than 24 hours during request creation.
 - **Availability**: the feature is advertised per instance through `GET /api/users/login-codes/capabilities`; the UI hides the toggle when it is disabled or the table is missing, and first-time setup (creating the first admin) always uses the password form.
 - **Step-up**: set `LOGIN_CODE_APPROVE_REQUIRE_PASSWORD` to `true` to also require the approving account's password.
@@ -246,10 +267,11 @@ Planner implements the cross-device "login with a code" standard from [common-ut
 | `LOGIN_CODE_APPROVE_REQUIRE_PASSWORD`  | Also require the approving account's password                          | `false` |
 | `LOGIN_CODE_RATE_LIMIT_CREATE_MAX`     | Create requests per IP per window                                      | `10`    |
 | `LOGIN_CODE_RATE_LIMIT_POLL_MAX`       | Poll requests per request token per window                             | `120`   |
+| `LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX`    | Poll requests per client IP per window, regardless of request token (clamped 1–10000) | `120`   |
 | `LOGIN_CODE_RATE_LIMIT_APPROVE_MAX`    | Preview/approve/cancel requests per IP per window                      | `10`    |
 | `LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS` | Rate-limit window in seconds                                           | `60`    |
 
-All settings are read from the config file or the matching environment variables; invalid numeric environment values keep the configured/default value. The login-code routes snapshot these settings when they are registered, so changing them requires a server restart.
+All settings are read from the config file or the matching environment variables; invalid numeric environment values keep the configured/default value. Every `LOGIN_CODE_*` setting is startup-only (see [Configuration reload](#configuration-reload)): the library routes snapshot these settings and cache the HMAC key when they are registered, so changing them requires a server restart.
 
 ## Development
 

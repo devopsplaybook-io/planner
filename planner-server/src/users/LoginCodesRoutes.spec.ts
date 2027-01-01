@@ -96,6 +96,10 @@ beforeAll(async () => {
   config.DATA_DIR = dir;
   await DbUtilsInit(config);
   await RunMigrations();
+  await DbUtilsExecSQL(
+    "INSERT OR IGNORE INTO users (id, name, passwordEncrypted, role, dateCreated, tokenVersion) VALUES (?,?,?,?,?,0)",
+    [APPROVER_ID, APPROVER_NAME, "x", "admin", new Date(BASE_MS).toISOString()],
+  );
 });
 
 afterAll(async () => {

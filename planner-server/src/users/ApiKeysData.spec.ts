@@ -1,5 +1,9 @@
 import { ApiKey, hashApiKey } from "../model/ApiKey";
-import { DbUtilsExecSQL, DbUtilsQuerySQL } from "../utils/DbUtils";
+import {
+  DbUtilsExecSQL,
+  DbUtilsQuerySQL,
+  DbUtilsTransaction,
+} from "../utils/DbUtils";
 import {
   ApiKeysDataAdd,
   ApiKeysDataBackfillHashes,
@@ -13,10 +17,12 @@ jest.mock("../utils/DbUtils", () => ({
   DbUtilsQuerySQL: jest.fn(async () => []),
   DbUtilsExecSQL: jest.fn(async () => 1),
   DbUtilsGetType: jest.fn(() => "sqlite"),
+  DbUtilsTransaction: jest.fn(async (fn: () => Promise<unknown>) => fn()),
 }));
 
 const mockQuery = DbUtilsQuerySQL as jest.Mock;
 const mockExec = DbUtilsExecSQL as jest.Mock;
+const mockTransaction = DbUtilsTransaction as jest.Mock;
 
 describe("ApiKeysDataGetByKey", () => {
   beforeEach(() => {
@@ -80,12 +86,46 @@ describe("ApiKeysDataGetByKey", () => {
     expect(found).not.toBeNull();
     expect(found.expiresAt).toBe("2999-01-01T00:00:00.000Z");
   });
+
+  it("should accept a key without an expiry", async () => {
+    mockQuery.mockResolvedValueOnce([
+      {
+        id: "key-1",
+        userId: "user-1",
+        keyHash: hashApiKey("pk_forever"),
+        keyPrefix: "pk_forev",
+        expiresAt: null,
+        dateCreated: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+    const found = await ApiKeysDataGetByKey("pk_forever");
+    expect(found).not.toBeNull();
+    expect(found.expiresAt).toBeNull();
+  });
+
+  it("should reject a key with an unparseable expiry", async () => {
+    mockQuery.mockResolvedValueOnce([
+      {
+        id: "key-1",
+        userId: "user-1",
+        keyHash: hashApiKey("pk_bad"),
+        keyPrefix: "pk_badxx",
+        expiresAt: "not-a-date",
+        dateCreated: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+    expect(await ApiKeysDataGetByKey("pk_bad")).toBeNull();
+  });
 });
 
 describe("ApiKeysDataAdd", () => {
   beforeEach(() => {
     mockQuery.mockReset();
     mockExec.mockReset();
+    mockTransaction.mockReset();
+    mockTransaction.mockImplementation(async (fn: () => Promise<unknown>) =>
+      fn(),
+    );
   });
 
   it("should delete the previous key and store only the hash", async () => {
@@ -94,6 +134,7 @@ describe("ApiKeysDataAdd", () => {
 
     await ApiKeysDataAdd(apiKey);
 
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
     // One DELETE (1 key per user) + one INSERT
     expect(mockExec).toHaveBeenCalledTimes(2);
     const [deleteSql, deleteParams] = mockExec.mock.calls[0];
@@ -107,6 +148,21 @@ describe("ApiKeysDataAdd", () => {
     expect(insertParams).toContain(apiKey.keyPrefix);
     expect(insertParams).not.toContain(apiKey.key);
     expect(insertSql).toContain("''");
+  });
+
+  it("should wrap the replace in a single transaction", async () => {
+    const apiKey = new ApiKey();
+    apiKey.userId = "user-1";
+    mockTransaction.mockImplementationOnce(async (fn: () => Promise<unknown>) => {
+      expect(mockExec).not.toHaveBeenCalled();
+      const result = await fn();
+      expect(mockExec).toHaveBeenCalledTimes(2);
+      return result;
+    });
+
+    await ApiKeysDataAdd(apiKey);
+
+    expect(mockTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("should store a null expiry when none is set", async () => {

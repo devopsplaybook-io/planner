@@ -4,7 +4,9 @@ import {
   LoginCodesSettings,
   LoginCodesStore,
 } from "@devopsplaybook.io/common-utils/users/login-codes";
+import { FastifyInstance } from "fastify";
 import { LoginCodesRoutesOptions } from "@devopsplaybook.io/common-utils/users/login-codes";
+import { LoginCodesRoutes } from "@devopsplaybook.io/common-utils/users/login-codes";
 import { Config } from "../Config";
 import { AuthGenerateJWT, AuthGetCredentialSession } from "./Auth";
 import { LoginCodesDataCreateStore } from "./LoginCodesData";
@@ -14,6 +16,8 @@ import { UsersDataGet } from "./UsersData";
 /**
  * Resolve the login-code settings from Planner's own `Config` (there is no
  * `ConfigBase`): the library's config reader applies every default and clamp.
+ * startup-only: the library snapshots these settings and caches the HMAC key
+ * on first use, so a configuration reload does not change them.
  */
 export function LoginCodesBuildSettings(config: Config): LoginCodesSettings {
   return LoginCodesOptionsFromConfig({
@@ -106,4 +110,49 @@ export function LoginCodesBuildRoutesOptions(
     },
     onEvent: LoginCodesLogEvent,
   };
+}
+
+/**
+ * Registers the login-code routes with an additional per-IP limit on
+ * `POST .../poll`. The library limits poll by presented device token, so an
+ * unauthenticated client could otherwise poll unlimited with random tokens;
+ * the scoped preHandler here caps requests per client IP without touching
+ * the shared library. Response shape and headers otherwise come from the
+ * library routes.
+ */
+export async function LoginCodesRegisterRoutes(
+  fastify: FastifyInstance,
+  config: Config,
+  optionOverrides: Partial<LoginCodesRoutesOptions> = {},
+): Promise<void> {
+  if (config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX > 0) {
+    const check = fastify.createRateLimit({
+      max: config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX,
+      timeWindow: config.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS * 1000,
+      keyGenerator: (req) => req.ip,
+    });
+    fastify.addHook("preHandler", async (req, reply) => {
+      if (
+        req.method !== "POST" ||
+        !(req.routeOptions?.url ?? "").endsWith("/poll")
+      ) {
+        return;
+      }
+      const result = (await check(req)) as {
+        isAllowed: boolean;
+        isExceeded?: boolean;
+        ttlInSeconds?: number;
+      };
+      // @fastify/rate-limit reports isAllowed:false for ordinary allowed
+      // requests too; only isExceeded means the limit was hit.
+      if (!result.isAllowed && result.isExceeded) {
+        reply.header("Retry-After", String(result.ttlInSeconds ?? 0));
+        return reply.status(429).send({ error: "Too Many Attempts" });
+      }
+    });
+  }
+  await LoginCodesRoutes(fastify, {
+    ...LoginCodesBuildRoutesOptions(config),
+    ...optionOverrides,
+  });
 }

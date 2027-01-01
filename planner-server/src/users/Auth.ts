@@ -1,4 +1,3 @@
-import * as crypto from "crypto";
 import * as jwt from "jsonwebtoken";
 import { Config } from "../Config";
 import { User, UserRole } from "../model/User";
@@ -61,14 +60,35 @@ async function getValidatedUser(userId: string): Promise<CachedUser | null> {
   return entry;
 }
 
-export async function AuthGenerateJWT(user: User): Promise<string> {
+/**
+ * Signs a session token. `sessionStartedAt` carries the start of the
+ * interactive session across refreshes so the absolute cap
+ * (JWT_SESSION_MAX_DURATION) cannot be extended indefinitely by reissuing
+ * tokens. Without an explicit start a fresh session begins now.
+ */
+export async function AuthGenerateJWT(
+  user: User,
+  sessionStartedAt?: number,
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const startedAt =
+    typeof sessionStartedAt === "number" &&
+    Number.isFinite(sessionStartedAt) &&
+    sessionStartedAt > 0
+      ? Math.min(Math.floor(sessionStartedAt), now)
+      : now;
+  const exp = Math.min(
+    now + config.JWT_VALIDITY_DURATION,
+    startedAt + config.JWT_SESSION_MAX_DURATION,
+  );
   return jwt.sign(
     {
-      exp: Math.floor(Date.now() / 1000) + config.JWT_VALIDITY_DURATION,
+      exp,
       userId: user.id,
       userName: user.name,
       role: user.role,
       tv: user.tokenVersion || 0,
+      sessionStartedAt: startedAt,
     },
     config.JWT_KEY,
   );
@@ -84,6 +104,7 @@ export interface AuthCredentialSession {
   userName: string;
   role: UserRole;
   credentialType: AuthCredentialType;
+  sessionStartedAt?: number;
 }
 
 async function jwtDecodeCached(
@@ -116,11 +137,22 @@ async function jwtDecodeCached(
     if (Number(info.tv || 0) !== user.tokenVersion) {
       return null;
     }
-    const payload = {
+    const payload: Record<string, unknown> = {
       userId: user.userId,
       userName: user.userName,
       role: user.role,
     };
+    if (
+      typeof info.sessionStartedAt === "number" &&
+      Number.isFinite(info.sessionStartedAt)
+    ) {
+      const sessionStartedAt = Math.floor(info.sessionStartedAt);
+      const now = Math.floor(Date.now() / 1000);
+      if (sessionStartedAt + config.JWT_SESSION_MAX_DURATION <= now) {
+        return null;
+      }
+      payload.sessionStartedAt = sessionStartedAt;
+    }
     req._jwtPayload = payload;
     req._authCredentialType = "jwt";
     return payload;
@@ -206,12 +238,16 @@ export async function AuthGetCredentialSession(
 ): Promise<AuthCredentialSession | null> {
   const jwtInfo = await jwtDecodeCached(req);
   if (jwtInfo) {
-    return {
+    const session: AuthCredentialSession = {
       userId: jwtInfo.userId as string,
       userName: jwtInfo.userName as string,
       role: jwtInfo.role as UserRole,
       credentialType: "jwt",
     };
+    if (typeof jwtInfo.sessionStartedAt === "number") {
+      session.sessionStartedAt = jwtInfo.sessionStartedAt;
+    }
+    return session;
   }
   const apiKeyInfo = await apiKeyDecodeCached(req);
   if (apiKeyInfo) {
@@ -242,6 +278,51 @@ export async function AuthGetInteractiveSession(
   return session;
 }
 
+/**
+ * Requires an interactive JWT session (not an API key). Sends 401 when
+ * unauthenticated and 403 for API-key callers; returns null after sending so
+ * the route handler must stop. Used by endpoints an API key must never reach:
+ * password changes, session minting and API-key management.
+ */
+export async function AuthMustBeInteractive(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  req: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  res: any,
+): Promise<AuthCredentialSession | null> {
+  const session = await AuthGetCredentialSession(req);
+  if (!session) {
+    res.status(401).send({ error: "Access Denied" });
+    return null;
+  }
+  if (session.credentialType === "apiKey") {
+    res.status(403).send({ error: "Access Denied" });
+    return null;
+  }
+  return session;
+}
+
+/**
+ * Interactive admin session only: rejects API keys (even of admins) and
+ * non-admin users with 403, unauthenticated callers with 401.
+ */
+export async function AuthMustBeAdminInteractive(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  req: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  res: any,
+): Promise<AuthCredentialSession | null> {
+  const session = await AuthMustBeInteractive(req, res);
+  if (!session) {
+    return null;
+  }
+  if (session.role !== "admin") {
+    res.status(403).send({ error: "Access Denied" });
+    return null;
+  }
+  return session;
+}
+
 export async function AuthGetUserSession(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   req: any,
@@ -259,30 +340,17 @@ export async function AuthGetUserSession(
 }
 
 /**
- * Rate-limit key for the current request: the authenticated user when a
- * verifiable JWT is present, otherwise a hash of the API key, otherwise the
- * client IP. Signature-only check (no database), suitable for the
- * rate-limit hook that runs before the route handler.
+ * Rate-limit key for the current request: the authenticated user (JWT or
+ * valid API key, resolved through the credential lookup so every credential
+ * of the same user shares one bucket), otherwise the client IP.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function AuthRateLimitKey(req: any): string {
-  const authHeader = req.headers?.authorization as string | undefined;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    try {
-      const info = jwt.verify(
-        authHeader.split(" ")[1],
-        config.JWT_KEY,
-      ) as Record<string, unknown>;
-      if (info?.userId) {
-        return `user:${info.userId}`;
-      }
-    } catch {
-      // Fall through to the other identifiers
-    }
-  }
-  const apiKey = req.headers?.["x-api-key"] as string | undefined;
-  if (apiKey) {
-    return `key:${crypto.createHash("sha256").update(apiKey).digest("hex")}`;
+export async function AuthRateLimitKey(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  req: any,
+): Promise<string> {
+  const credential = await AuthGetCredentialSession(req);
+  if (credential) {
+    return `user:${credential.userId}`;
   }
   return `ip:${req.ip}`;
 }

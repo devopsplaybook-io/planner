@@ -7,6 +7,8 @@ import {
   AuthGetUserSession,
   AuthInvalidateUserCache,
   AuthMustBeAdmin,
+  AuthMustBeAdminInteractive,
+  AuthMustBeInteractive,
 } from "./Auth";
 import {
   UserPasswordCheckPassword,
@@ -15,14 +17,20 @@ import {
   UserPasswordValidate,
 } from "./UserPassword";
 import {
-  UsersDataAdd,
-  UsersDataDelete,
+  UsersDataAdminUpdate,
+  UsersDataBootstrapFirstAdmin,
+  UsersDataDeleteWithGuard,
   UsersDataGet,
   UsersDataGetByName,
   UsersDataList,
   UsersDataUpdatePassword,
-  UsersDataUpdateUser,
 } from "./UsersData";
+import {
+  LOGIN_MAX_FAILURES,
+  LOGIN_MAX_FAILURES_PER_IP,
+  PASSWORD_CHANGE_MAX_FAILURES,
+  LoginRateLimiterCreate,
+} from "./LoginRateLimiter";
 import { DbUtilsIsUniqueViolation } from "../utils/DbUtils";
 import {
   ApiKeysDataAdd,
@@ -35,8 +43,6 @@ import { buildTasksIcs, CalendarFeedEntry } from "./CalendarFeed";
 import { ProjectsDataList } from "../projects/ProjectsData";
 import { TasksDataList, TaskListFilters } from "../tasks/TasksData";
 
-const LOGIN_MAX_FAILURES = 10;
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 /** Done tasks stay in the feed for this long after their last update. */
 const CALENDAR_DONE_WINDOW_DAYS = 30;
 /**
@@ -46,93 +52,17 @@ const CALENDAR_DONE_WINDOW_DAYS = 30;
 export const CALENDAR_ICS_MAX_EVENTS = 1000;
 
 /**
- * Failed-login limiter, keyed by client IP + user name. Deliberately not a
- * global rate limit so that legitimate session refreshes (and API-key
- * clients) are never throttled.
+ * Failed-login limiters. Deliberately not global rate limits so legitimate
+ * session refreshes (and API-key clients) are never throttled. The per-name
+ * limiter slows guessing of one account, the per-IP limiter caps the total
+ * guessing volume from a client regardless of the names it tries.
  */
-export class LoginRateLimiter {
-  private failures = new Map<string, number[]>();
-
-  constructor(
-    private maxFailures: number = LOGIN_MAX_FAILURES,
-    private windowMs: number = LOGIN_WINDOW_MS,
-  ) {}
-
-  private recentFailures(key: string, now: number): number[] {
-    const recent = (this.failures.get(key) || []).filter(
-      (t) => now - t < this.windowMs,
-    );
-    if (recent.length === 0) {
-      this.failures.delete(key);
-    } else {
-      this.failures.set(key, recent);
-    }
-    return recent;
-  }
-
-  /** Seconds before the next attempt is allowed; 0 when allowed now. */
-  public retryAfterSeconds(key: string, now: number = Date.now()): number {
-    const recent = this.recentFailures(key, now);
-    if (recent.length < this.maxFailures) {
-      return 0;
-    }
-    return Math.max(1, Math.ceil((recent[0] + this.windowMs - now) / 1000));
-  }
-
-  public registerFailure(key: string, now: number = Date.now()): void {
-    const recent = this.recentFailures(key, now);
-    recent.push(now);
-    this.failures.set(key, recent);
-  }
-
-  public reset(key: string): void {
-    this.failures.delete(key);
-  }
-
-  /**
-   * Drops expired timestamps and deletes the keys that have none left.
-   * Returns the number of removed keys.
-   */
-  public sweep(now: number = Date.now()): number {
-    let removed = 0;
-    for (const [key, timestamps] of this.failures) {
-      const recent = timestamps.filter((t) => now - t < this.windowMs);
-      if (recent.length === 0) {
-        this.failures.delete(key);
-        removed++;
-      } else {
-        this.failures.set(key, recent);
-      }
-    }
-    return removed;
-  }
-
-  /** Number of keys currently tracked (test helper). */
-  public size(): number {
-    return this.failures.size;
-  }
-}
-
-const loginRateLimiter = new LoginRateLimiter();
-
-let loginRateLimiterSweepTimer: ReturnType<typeof setInterval> | null = null;
-
-/**
- * Periodically prunes the failed-login map so attacker-controlled
- * IP|username keys cannot accumulate forever. The timer never blocks
- * process exit and starting it twice is a no-op.
- */
-export function LoginRateLimiterStartSweep(
-  intervalMs: number = LOGIN_WINDOW_MS,
-): void {
-  if (loginRateLimiterSweepTimer) {
-    return;
-  }
-  loginRateLimiterSweepTimer = setInterval(() => {
-    loginRateLimiter.sweep();
-  }, intervalMs);
-  loginRateLimiterSweepTimer.unref?.();
-}
+const loginRateLimiter = LoginRateLimiterCreate(LOGIN_MAX_FAILURES);
+const loginIpLimiter = LoginRateLimiterCreate(LOGIN_MAX_FAILURES_PER_IP);
+const passwordIpLimiter = LoginRateLimiterCreate(PASSWORD_CHANGE_MAX_FAILURES);
+const passwordUserLimiter = LoginRateLimiterCreate(
+  PASSWORD_CHANGE_MAX_FAILURES,
+);
 
 export class UsersRoutes {
   public async getRoutes(fastify: FastifyInstance): Promise<void> {
@@ -151,20 +81,24 @@ export class UsersRoutes {
         }
         return res.status(201).send({
           success: true,
-          token: await AuthGenerateJWT(user),
+          token: await AuthGenerateJWT(user, session.sessionStartedAt),
           user: user.toTransportJson(),
         });
       }
 
       // From User/Pass
-      if (!req.body?.name) {
+      if (typeof req.body?.name !== "string" || req.body.name.trim() === "") {
         return res.status(400).send({ error: "Missing: Name" });
       }
-      if (!req.body.password) {
+      if (typeof req.body?.password !== "string" || req.body.password === "") {
         return res.status(400).send({ error: "Missing: Password" });
       }
       const limiterKey = `${req.ip}|${req.body.name}`;
-      const retryAfter = loginRateLimiter.retryAfterSeconds(limiterKey);
+      const ipLimiterKey = `ip:${req.ip}`;
+      const retryAfter = Math.max(
+        loginRateLimiter.retryAfterSeconds(limiterKey),
+        loginIpLimiter.retryAfterSeconds(ipLimiterKey),
+      );
       if (retryAfter > 0) {
         res.header("Retry-After", String(retryAfter));
         return res.status(429).send({ error: "Too Many Attempts" });
@@ -175,6 +109,7 @@ export class UsersRoutes {
         // distinguishable from a hit by response timing.
         await UserPasswordCompareDummy(req.body.password);
         loginRateLimiter.registerFailure(limiterKey);
+        loginIpLimiter.registerFailure(ipLimiterKey);
         return res.status(403).send({ error: "Authentication Failed" });
       }
       if (await UserPasswordCheckPassword(user, req.body.password)) {
@@ -186,6 +121,7 @@ export class UsersRoutes {
         });
       }
       loginRateLimiter.registerFailure(limiterKey);
+      loginIpLimiter.registerFailure(ipLimiterKey);
       return res.status(403).send({ error: "Authentication Failed" });
     });
 
@@ -252,12 +188,9 @@ export class UsersRoutes {
       Body: { name: string; password: string; role?: string };
     }
     fastify.post<PostUser>("/", async (req, res) => {
-      let isInitialized = true;
-      if ((await UsersDataList()).length === 0) {
-        isInitialized = false;
-      }
+      const initialized = (await UsersDataList()).length > 0;
 
-      if (isInitialized) {
+      if (initialized) {
         try {
           await AuthMustBeAdmin(req, res);
         } catch {
@@ -265,30 +198,43 @@ export class UsersRoutes {
         }
       }
 
-      if (!req.body?.name) {
+      if (typeof req.body?.name !== "string" || req.body.name.trim() === "") {
         return res.status(400).send({ error: "Missing: Name" });
       }
-      if (!req.body.password) {
+      if (typeof req.body?.password !== "string" || req.body.password === "") {
         return res.status(400).send({ error: "Missing: Password" });
+      }
+      if (
+        req.body.role !== undefined &&
+        req.body.role !== "admin" &&
+        req.body.role !== "user"
+      ) {
+        return res.status(400).send({ error: "Invalid: role" });
       }
       const passwordError = UserPasswordValidate(req.body.password);
       if (passwordError) {
         return res.status(400).send({ error: passwordError });
       }
-      if (await UsersDataGetByName(req.body.name)) {
-        return res.status(409).send({ error: "Username Already Exists" });
-      }
 
       const newUser = new User();
       newUser.name = req.body.name;
-      newUser.role = isInitialized
+      newUser.role = initialized
         ? req.body.role === "admin"
           ? "admin"
           : "user"
         : "admin";
       await UserPasswordSetPassword(newUser, req.body.password);
       try {
-        await UsersDataAdd(newUser);
+        const result = await UsersDataBootstrapFirstAdmin(
+          newUser,
+          initialized,
+        );
+        if (result === "already_initialized") {
+          return res.status(409).send({ error: "Already Initialized" });
+        }
+        if (result === "duplicate_name") {
+          return res.status(409).send({ error: "Username Already Exists" });
+        }
       } catch (error) {
         // The unique index settles the race between the check above and the
         // insert (including the concurrent first-user bootstrap)
@@ -305,21 +251,44 @@ export class UsersRoutes {
       Body: { password: string; passwordOld: string };
     }
     fastify.put<PutOwnPassword>("/password", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(401).send({ error: "Access Denied" });
+      const session = await AuthMustBeInteractive(req, res);
+      if (!session) {
+        return;
       }
-      const user = await UsersDataGet(userSession.userId);
-      if (!req.body?.password) {
+      if (
+        typeof req.body?.passwordOld !== "string" ||
+        req.body.passwordOld === ""
+      ) {
+        return res.status(400).send({ error: "Missing: Old Password" });
+      }
+      if (typeof req.body?.password !== "string" || req.body.password === "") {
         return res.status(400).send({ error: "Missing: Password" });
       }
       const passwordError = UserPasswordValidate(req.body.password);
       if (passwordError) {
         return res.status(400).send({ error: passwordError });
       }
+      const userLimiterKey = `user:${session.userId}`;
+      const ipLimiterKey = `ip:${req.ip}`;
+      const retryAfter = Math.max(
+        passwordUserLimiter.retryAfterSeconds(userLimiterKey),
+        passwordIpLimiter.retryAfterSeconds(ipLimiterKey),
+      );
+      if (retryAfter > 0) {
+        res.header("Retry-After", String(retryAfter));
+        return res.status(429).send({ error: "Too Many Attempts" });
+      }
+      const user = await UsersDataGet(session.userId);
+      if (!user) {
+        return res.status(401).send({ error: "Access Denied" });
+      }
       if (!(await UserPasswordCheckPassword(user, req.body.passwordOld))) {
+        passwordUserLimiter.registerFailure(userLimiterKey);
+        passwordIpLimiter.registerFailure(ipLimiterKey);
         return res.status(403).send({ error: "Old Password Wrong" });
       }
+      passwordUserLimiter.reset(userLimiterKey);
+      passwordIpLimiter.reset(ipLimiterKey);
       await UserPasswordSetPassword(user, req.body.password);
       // Revokes every session of the user, including the current one
       await UsersDataUpdatePassword(user);
@@ -339,48 +308,48 @@ export class UsersRoutes {
         return;
       }
 
-      const user = await UsersDataGet(req.params.id);
-      if (!user) {
-        return res.status(404).send({ error: "User Not Found" });
-      }
       if (!req.body) {
         return res.status(400).send({ error: "Missing: body" });
       }
-      if (req.body.password) {
+      if (
+        req.body.role !== undefined &&
+        req.body.role !== "admin" &&
+        req.body.role !== "user"
+      ) {
+        return res.status(400).send({ error: "Invalid: role" });
+      }
+      if (req.body.password !== undefined) {
         const passwordError = UserPasswordValidate(req.body.password);
         if (passwordError) {
           return res.status(400).send({ error: passwordError });
         }
       }
 
-      if (req.body.role) {
-        const newRole = req.body.role === "admin" ? "admin" : "user";
-        if (newRole !== user.role) {
-          // Check at least 1 admin remains (same guard as DELETE)
-          if (user.role === "admin") {
-            const admins = (await UsersDataList()).filter(
-              (u) => u.role === "admin",
-            );
-            if (admins.length <= 1) {
-              return res
-                .status(400)
-                .send({ error: "At least 1 admin must be defined" });
-            }
-          }
-          user.role = newRole;
-          // Bumps the token version: outstanding tokens are revoked
-          await UsersDataUpdateUser(user);
-          AuthInvalidateUserCache(user.id);
-        }
+      const user = await UsersDataGet(req.params.id);
+      if (!user) {
+        return res.status(404).send({ error: "User Not Found" });
+      }
+      const roleChanged =
+        req.body.role !== undefined && req.body.role !== user.role;
+      const passwordGiven = req.body.password !== undefined;
+      if (passwordGiven) {
+        await UserPasswordSetPassword(user, req.body.password as string);
       }
 
-      if (req.body.password) {
-        await UserPasswordSetPassword(user, req.body.password);
-        await UsersDataUpdatePassword(user);
-        AuthInvalidateUserCache(user.id);
+      const result = await UsersDataAdminUpdate(user.id, {
+        role: roleChanged ? (req.body.role as "admin" | "user") : undefined,
+        passwordEncrypted: passwordGiven ? user.passwordEncrypted : undefined,
+      });
+      if (result.status === "not_found") {
+        return res.status(404).send({ error: "User Not Found" });
       }
-
-      return res.status(201).send({ user: user.toTransportJson() });
+      if (result.status === "last_admin") {
+        return res
+          .status(400)
+          .send({ error: "At least 1 admin must be defined" });
+      }
+      AuthInvalidateUserCache(user.id);
+      return res.status(201).send({ user: result.user.toTransportJson() });
     });
 
     // ==================== ADMIN: DELETE USER ====================
@@ -399,24 +368,15 @@ export class UsersRoutes {
         return res.status(400).send({ error: "Cannot Delete Yourself" });
       }
 
-      const user = await UsersDataGet(req.params.id);
-      if (!user) {
+      const result = await UsersDataDeleteWithGuard(req.params.id);
+      if (result === "not_found") {
         return res.status(404).send({ error: "User Not Found" });
       }
-
-      // Check at least 1 admin remains
-      if (user.role === "admin") {
-        const admins = (await UsersDataList()).filter(
-          (u) => u.role === "admin",
-        );
-        if (admins.length <= 1) {
-          return res
-            .status(400)
-            .send({ error: "At least 1 admin must be defined" });
-        }
+      if (result === "last_admin") {
+        return res
+          .status(400)
+          .send({ error: "At least 1 admin must be defined" });
       }
-
-      await UsersDataDelete(req.params.id);
       AuthInvalidateUserCache(req.params.id);
       return res.status(201).send({});
     });
@@ -438,17 +398,15 @@ export class UsersRoutes {
       Body: { expiresAt?: string };
     }
     fastify.post<PostApiKey>("/api-key", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(401).send({ error: "Access Denied" });
+      const session = await AuthMustBeInteractive(req, res);
+      if (!session) {
+        return;
       }
       const apiKey = new ApiKey();
-      apiKey.userId = userSession.userId;
+      apiKey.userId = session.userId;
       const expiresAt = parseExpiresAt(req.body?.expiresAt);
       if (expiresAt === null) {
-        return res
-          .status(400)
-          .send({ error: "Invalid: expiresAt (must be an ISO 8601 date)" });
+        return res.status(400).send({ error: "Invalid: expiresAt" });
       }
       apiKey.expiresAt = expiresAt;
       await ApiKeysDataAdd(apiKey);
@@ -461,11 +419,11 @@ export class UsersRoutes {
     });
 
     fastify.delete("/api-key", async (req, res) => {
-      const userSession = await AuthGetUserSession(req);
-      if (!userSession.isAuthenticated) {
-        return res.status(401).send({ error: "Access Denied" });
+      const session = await AuthMustBeInteractive(req, res);
+      if (!session) {
+        return;
       }
-      await ApiKeysDataDeleteByUserId(userSession.userId);
+      await ApiKeysDataDeleteByUserId(session.userId);
       return res.status(201).send({});
     });
 
@@ -474,6 +432,10 @@ export class UsersRoutes {
       Querystring: { apiKey?: string };
     }
     fastify.get<CalendarIcsQuery>("/calendar.ics", async (req, res) => {
+      // The feed carries private task data and may be authenticated by an API
+      // key in the URL: never let proxies or browsers cache it.
+      res.header("Cache-Control", "private, no-store");
+      res.header("Pragma", "no-cache");
       let userId: string;
       let role: string;
       const userSession = await AuthGetUserSession(req);
@@ -547,9 +509,8 @@ export class UsersRoutes {
     fastify.post<{ Params: { id: string }; Body: { expiresAt?: string } }>(
       "/:id/api-key",
       async (req, res) => {
-        try {
-          await AuthMustBeAdmin(req, res);
-        } catch {
+        const session = await AuthMustBeAdminInteractive(req, res);
+        if (!session) {
           return;
         }
         const user = await UsersDataGet(req.params.id);
@@ -558,9 +519,7 @@ export class UsersRoutes {
         }
         const expiresAt = parseExpiresAt(req.body?.expiresAt);
         if (expiresAt === null) {
-          return res
-            .status(400)
-            .send({ error: "Invalid: expiresAt (must be an ISO 8601 date)" });
+          return res.status(400).send({ error: "Invalid: expiresAt" });
         }
         const apiKey = new ApiKey();
         apiKey.userId = user.id;
@@ -576,9 +535,8 @@ export class UsersRoutes {
     );
 
     fastify.delete<{ Params: { id: string } }>("/:id/api-key", async (req, res) => {
-      try {
-        await AuthMustBeAdmin(req, res);
-      } catch {
+      const session = await AuthMustBeAdminInteractive(req, res);
+      if (!session) {
         return;
       }
       await ApiKeysDataDeleteByUserId(req.params.id);
@@ -599,7 +557,7 @@ function parseExpiresAt(value: unknown): string | undefined | null {
     return null;
   }
   const date = new Date(value);
-  if (isNaN(date.getTime())) {
+  if (isNaN(date.getTime()) || date.getTime() <= Date.now()) {
     return null;
   }
   return date.toISOString();
