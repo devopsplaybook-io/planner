@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { watchFile, readJsonSync } from "fs-extra";
 import * as path from "path";
 import { Config, ParseTrustProxy } from "./Config";
-import { DbUtilsInit } from "./utils/DbUtils";
+import { DbUtilsClose, DbUtilsInit } from "./utils/DbUtils";
 import { formatLocalDate } from "./utils/DateUtils";
 import { RunMigrations } from "./DbMigrations";
 import { AuthInit, AuthGetUserSession } from "./users/Auth";
@@ -34,7 +34,10 @@ import { DictationImportRoutes } from "./dictation/DictationImportRoutes";
 import { DictationVocabularyRoutes } from "./dictation/DictationVocabularyRoutes";
 import { DictationPhrasesRoutes } from "./dictation/DictationPhrasesRoutes";
 import { DictationTelemetryInit } from "./dictation/DictationTelemetry";
-import { SttWhisperCppGetStatus } from "./dictation/SttWhisperCpp";
+import {
+  SttWhisperCppGetStatus,
+  SttWhisperCppShutdown,
+} from "./dictation/SttWhisperCpp";
 import { NotificationsInit } from "./notifications/Notifications";
 import { NotificationsRoutes } from "./notifications/NotificationsRoutes";
 import { CleanupInit } from "./cleanup/CleanupScheduler";
@@ -50,6 +53,7 @@ import {
 import { StandardTracerFastifyRegisterHooks } from "@devopsplaybook.io/otel-utils-fastify";
 import { FastifyErrorHandlerRegister } from "@devopsplaybook.io/common-utils/fastify-error-handler";
 import { SecurityHeadersRegister } from "./utils/SecurityHeaders";
+import { ShutdownInstall } from "./Shutdown";
 
 import fastifyCompress from "@fastify/compress";
 import fastifyMultipart from "@fastify/multipart";
@@ -445,6 +449,11 @@ Promise.resolve()
         process.exit(1);
       }
       logger.info("API Listening");
+      ShutdownInstall({
+        fastify,
+        stopChildren: SttWhisperCppShutdown,
+        closeDb: DbUtilsClose,
+      });
     });
   })
   .catch((error) => {

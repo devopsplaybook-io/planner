@@ -8,6 +8,22 @@ cd planner
 ./docs/dev/run-dev-env.sh
 ```
 
+## Dependencies
+
+`./docs/dev/run-dev-dependencies-rebuild.sh` refreshes the dependencies of
+every package in the repository. By default it only installs from the existing
+lockfile (`npm ci`, or `npm install` when there is no lockfile) and never
+modifies `package.json` or deletes files. Destructive actions are opt-in:
+
+```bash
+./docs/dev/run-dev-dependencies-rebuild.sh                 # safe default
+./docs/dev/run-dev-dependencies-rebuild.sh --update        # bump ranges with npm-check-updates -u
+./docs/dev/run-dev-dependencies-rebuild.sh --reset         # delete node_modules + lockfile first
+./docs/dev/run-dev-dependencies-rebuild.sh --audit-fix     # run npm audit fix (no --force)
+```
+
+Flags can be combined (for example `--reset --update`).
+
 ## Development proxy routing
 
 In development, the Traefik reverse proxy in `planner-proxy/` (started by
@@ -24,7 +40,10 @@ before the catch-all web router, and each router carries an explicit
 `priority` that encodes this written order. Do not rely on Traefik's default
 priority (rule length), which is unrelated to the order in the file.
 
-The proxy is only used in development — the production all-in-one container
+`planner-proxy/start.sh` downloads the pinned Traefik release (v3.8.3, amd64 or
+arm64 detected from the host, checksum-verified) on first use and skips the
+download when `planner-proxy/bin/traefik` already exists (`--force` re-downloads
+it). The proxy is only used in development — the production all-in-one container
 serves the API and static web itself. Traefik watches the rules file
 (`providers.file.watch=true`), so edits take effect without a restart.
 

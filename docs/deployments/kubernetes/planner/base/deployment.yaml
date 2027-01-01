@@ -7,6 +7,9 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 1
+  # Recreate avoids two pods racing over the single ReadWriteOnce PVC
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: planner
@@ -15,44 +18,70 @@ spec:
       labels:
         app: planner
     spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - image: planner
           name: planner
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           securityContext:
-            runAsUser: 1000
-            runAsGroup: 1000
-            runAsNonRoot: true
             allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
           env:
-            # Required: the server refuses to start without a strong JWT_KEY
+            # Required: the server refuses to start without a strong JWT_KEY.
+            # The planner-secrets Secret (key JWT_KEY) must be created before
+            # applying this base; it is not rendered here.
             - name: JWT_KEY
               valueFrom:
                 secretKeyRef:
                   name: planner-secrets
-                  key: jwtKey
+                  key: JWT_KEY
             # Server timezone (IANA name): drives the task template schedules,
             # the dated instance titles, the due-date day boundaries and the
             # notification fallback (default UTC)
             - name: TZ
               value: Europe/Paris
+          startupProbe:
+            httpGet:
+              path: /api/status
+              port: 8080
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 30
           readinessProbe:
             httpGet:
               path: /api/status
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/status
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
             failureThreshold: 3
           resources:
             limits:
-              memory: 500Mi
-              cpu: 1
+              cpu: "2"
+              memory: 2Gi
             requests:
-              memory: 20Mi
-              cpu: 100m
+              cpu: 250m
+              memory: 512Mi
           volumeMounts:
             - mountPath: /data
               name: pod-volume

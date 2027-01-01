@@ -184,7 +184,7 @@ change already rolls the pod via the config checksum annotation).
 | `podAnnotations` | object | `{}` | Extra pod annotations. |
 | `podLabels` | object | `{}` | Extra pod labels. |
 | `automountServiceAccountToken` | bool | `false` | Mount an API token into the pod. |
-| `terminationGracePeriodSeconds` | int | `30` | Pod termination grace period. |
+| `terminationGracePeriodSeconds` | int | `30` | Pod termination grace period (SIGTERM stops STT children, closes Fastify and the DB; 10 s force-exit timer). |
 | `podSecurityContext` | object | see below | Pod security context (`runAsNonRoot`, UID/GID/fsGroup 1000). |
 | `securityContext` | object | see below | Container security context (hardened). |
 | `timezone` | string | `UTC` | `TZ` for the server (IANA name). |
@@ -214,7 +214,7 @@ change already rolls the pod via the config checksum annotation).
 | `ingress.annotations` | object | `{}` | Ingress annotations. |
 | `ingress.hosts` | list | `[planner.local]` | Ingress hosts and paths. |
 | `ingress.tls` | list | `[]` | Ingress TLS entries. |
-| `resources` | object | requests `100m`/`20Mi`, limits `1`/`500Mi` | Container resources. |
+| `resources` | object | requests `250m`/`512Mi`, limits `2`/`2Gi` | Container resources, sized for the embedded whisper.cpp STT engine. |
 | `startupProbe` | object | enabled on `/api/status` | Startup probe. |
 | `readinessProbe` | object | enabled on `/api/status` | Readiness probe. |
 | `livenessProbe` | object | enabled on `/api/status` | Liveness probe. |
@@ -229,10 +229,10 @@ change already rolls the pod via the config checksum annotation).
 | `extraVolumes` | list | `[]` | Extra volumes. |
 | `extraVolumeMounts` | list | `[]` | Extra volume mounts. |
 | `networkPolicy.enabled` | bool | `false` | Create a NetworkPolicy (GitOps owns policies). |
-| `networkPolicy.ingress` | list | `[]` | NetworkPolicy ingress rules. |
-| `networkPolicy.egress` | list | `[]` | NetworkPolicy egress rules. |
-| `podDisruptionBudget.enabled` | bool | `false` | Create a PodDisruptionBudget. |
-| `podDisruptionBudget.minAvailable` | int | `1` | PDB `minAvailable`. |
+| `networkPolicy.ingress` | list | `[]` | NetworkPolicy ingress rules (empty list denies all ingress). |
+| `networkPolicy.egress` | list | `[]` | NetworkPolicy egress rules (empty list denies all egress). |
+| `podDisruptionBudget.enabled` | bool | `false` | Create a PodDisruptionBudget (rendered only when `replicaCount > 1`). |
+| `podDisruptionBudget.minAvailable` | int | `1` | PDB `minAvailable` (ignored when `replicaCount` is 1). |
 
 Default security contexts:
 
@@ -320,9 +320,15 @@ annotations (e.g. workload identity).
 
 Both are **disabled by default**. In the reference deployment the GitOps
 repository owns NetworkPolicies, so the chart only ships an optional template.
-When `networkPolicy.enabled: true` with empty rule lists it renders a
-deny-all policy (the safe default); supply `ingress`/`egress` rules to open
-traffic.
+When `networkPolicy.enabled: true`, the policy always selects both `Ingress`
+and `Egress` and always renders both rule lists. An empty `ingress` or `egress`
+list is rendered as an empty rule list, which denies all traffic in that
+direction (Kubernetes empty-rules semantics, the safe default); supply rules
+to open traffic.
+
+The PodDisruptionBudget is rendered **only when `replicaCount > 1`**: with a
+single replica a `minAvailable: 1` PDB would block node drains indefinitely.
+Raise `replicaCount` (PostgreSQL only) if you need a PDB.
 
 ## Upgrade and rollout notes
 
@@ -345,8 +351,13 @@ With release name `planner`, the chart's resource names match the Kustomize
 example, so data and secrets carry over:
 
 1. Keep the existing PVC `planner` and Secret `planner-secrets`.
-2. Stop/delete the Kustomize-managed Deployment, Service and ConfigMap.
-3. `helm install planner ./charts/planner -n planner` (or set
+2. Make sure the signing key is stored under the `JWT_KEY` key. The current
+   Kustomize base expects `JWT_KEY`, matching the chart default
+   (`existingSecret.keys.jwtKey: JWT_KEY`). If your Secret still uses the old
+   `jwtKey` key, patch/rename it to `JWT_KEY` (and remove `jwtKey`), or set
+   `existingSecret.keys.jwtKey: jwtKey` when installing the chart.
+3. Stop/delete the Kustomize-managed Deployment, Service and ConfigMap.
+4. `helm install planner ./charts/planner -n planner` (or set
    `persistence.existingClaim: planner` and `existingSecret.name: planner-secrets`
    explicitly).
 
@@ -442,10 +453,20 @@ file without a restart. `actions.configMapKey` must equal the basename of
 
 ### RBAC
 
-**Disabled by default.** When `rbac.create: true` the subchart creates a
-`ClusterRoleBinding` binding `rbac.clusterRole` (default `cluster-admin`) to the
-agent ServiceAccount, and forces `automountServiceAccountToken: true` so
-`kubectl` works.
+**Disabled by default.** When `rbac.create: true` the subchart requires
+`serviceAccount.create: true` and fails the render otherwise: it never binds
+the namespace `default` ServiceAccount to the ClusterRole. It creates a
+`ClusterRoleBinding` (named `<fullname>-<release-namespace>`, e.g.
+`planner-planner-llm-agent-planner`, so releases in different namespaces do
+not collide) binding `rbac.clusterRole` (default `cluster-admin`) to the
+created agent ServiceAccount, and forces `automountServiceAccountToken: true`
+so `kubectl` works.
+
+**Upgrade note:** the ClusterRoleBinding name now includes the namespace. When
+upgrading an RBAC-enabled release from an earlier chart version, verify the old
+`<fullname>` ClusterRoleBinding was left behind and delete it manually
+(`kubectl delete clusterrolebinding <old-name>`) so no stale cluster-admin
+binding remains.
 
 > **WARNING:** with the default `cluster-admin`, every task — and therefore every
 > task author — gets full control of the cluster. Enable RBAC only for a
@@ -494,10 +515,10 @@ agent ServiceAccount, and forces `automountServiceAccountToken: true` so
 | `planner-llm-agent.persistence.existingClaim` | string | `""` | Use an existing PVC (data survives disabling). |
 | `planner-llm-agent.persistence.emptyDir` | object | `{}` | Used only when `persistence.enabled=false`. |
 | `planner-llm-agent.strategy` | object | `RollingUpdate`, `maxSurge 0`/`maxUnavailable 1` | Deployment strategy. |
-| `planner-llm-agent.serviceAccount.create` | bool | `false` | Create a dedicated ServiceAccount. |
+| `planner-llm-agent.serviceAccount.create` | bool | `false` | Create a dedicated ServiceAccount (required when `rbac.create` is true). |
 | `planner-llm-agent.serviceAccount.name` | string | `""` | ServiceAccount name. |
 | `planner-llm-agent.serviceAccount.annotations` | object | `{}` | ServiceAccount annotations. |
-| `planner-llm-agent.rbac.create` | bool | `false` | Create a ClusterRoleBinding (**cluster-admin warning**). |
+| `planner-llm-agent.rbac.create` | bool | `false` | Create a ClusterRoleBinding (**cluster-admin warning**; requires `serviceAccount.create: true`). |
 | `planner-llm-agent.rbac.clusterRole` | string | `cluster-admin` | ClusterRole to bind. |
 | `planner-llm-agent.automountServiceAccountToken` | bool | `false` | Mount an API token (forced on by `rbac.create`). |
 | `planner-llm-agent.nodeSelector` | object | `{}` | Pod node selector. |
@@ -545,10 +566,19 @@ CI (`.github/workflows/helm-chart.yml`) runs on changes to this chart:
 ```bash
 helm lint charts/planner
 helm lint charts/planner -f charts/planner/ci/postgres-values.yaml
+helm lint charts/planner -f charts/planner/ci/agent-values.yaml
+helm dependency build charts/planner
+helm package charts/planner --destination /tmp/chart
 helm template planner charts/planner -n planner > /tmp/sqlite.yaml
 helm template planner charts/planner -n planner -f charts/planner/ci/postgres-values.yaml > /tmp/postgres.yaml
 helm template planner charts/planner -n planner -f charts/planner/ci/full-values.yaml > /tmp/full.yaml
+helm template planner charts/planner -n planner > /tmp/disabled.yaml
+helm template planner charts/planner -n planner -f charts/planner/ci/agent-values.yaml > /tmp/agent.yaml
+helm template planner charts/planner -n planner --set networkPolicy.enabled=true > /tmp/netpol.yaml
 ```
 
-and validates the rendered manifests with
-[kubeconform](https://github.com/yannh/kubeconform) (`-strict`).
+The workflow then asserts the rendered resources (agent RBAC fails without a
+dedicated ServiceAccount, namespace-scoped ClusterRoleBinding, STT-sized
+resources, PDB gating, explicit egress deny) and validates the manifests with
+[kubeconform](https://github.com/yannh/kubeconform) (`-strict`, checksum-verified
+download).

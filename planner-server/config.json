@@ -1,8 +1,4 @@
 {
   "CORS_POLICY_ORIGIN": "",
-  "DATABASE_TYPE": "sqlite",
-  "processors": {
-    "system": "processors-system",
-    "user": "processors-user"
-  }
+  "DATABASE_TYPE": "sqlite"
 }

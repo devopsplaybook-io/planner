@@ -169,7 +169,9 @@ strategy:
     maxUnavailable: 1
 
 serviceAccount:
-  # Create a dedicated ServiceAccount for the pod.
+  # Create a dedicated ServiceAccount for the pod. Must be true when
+  # rbac.create is true: the chart refuses to bind a non-dedicated (namespace
+  # default) ServiceAccount to the ClusterRole.
   create: false
   # ServiceAccount name. Defaults to the chart fullname when create is true,
   # or "default" when create is false.
@@ -180,8 +182,11 @@ rbac:
   # WARNING: enabling this binds a ClusterRole to the agent ServiceAccount.
   # With the default cluster-admin, every task (and therefore every task
   # author) gets full control of the cluster. Enable only for a trusted,
-  # single-tenant agent; prefer a minimal ClusterRole. When enabled,
-  # automountServiceAccountToken is forced on so kubectl works.
+  # single-tenant agent; prefer a minimal ClusterRole. Requires
+  # serviceAccount.create=true (the chart fails otherwise, so the namespace
+  # default ServiceAccount is never bound). When enabled,
+  # automountServiceAccountToken is forced on so kubectl works. The
+  # ClusterRoleBinding name includes the release namespace.
   create: false
   clusterRole: cluster-admin
 

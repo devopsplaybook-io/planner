@@ -9,7 +9,7 @@ Specifications are defined in [docs/specs/](docs/specs/). Each spec file embeds 
 - `[x]` = Implemented
 - `[~]` = Partially implemented
 - `[ ]` = Not yet implemented
-- `[NEEDS CLARIFICATION: ...]` = Ambiguity that needs user input before proceeding (see the [Spec-Driven Development skill](../../.qoder/skills/spec-driven-development.md) for details)
+- `[NEEDS CLARIFICATION: ...]` = Ambiguity that needs user input before proceeding
 
 When starting any development task, read all spec files first. Items marked `[ ]` are what needs to be built. Items marked `[x]` are already done. Items marked `[NEEDS CLARIFICATION]` signal incomplete requirements that need user input before proceeding.
 
@@ -42,7 +42,7 @@ When the user edits a spec file (adds, removes, or modifies requirements), they 
 
 ### Anti-patterns awareness
 
-Be aware of these common SDD anti-patterns (see the full [Spec-Driven Development skill](../../.qoder/skills/spec-driven-development.md) for details):
+Be aware of these common SDD anti-patterns:
 
 - **Specification Theater**: Specs must be living documents actively used in the workflow, not static documents no one references
 - **Spec-Implementation Drift**: Always update markers immediately after implementation to keep specs and code aligned
@@ -91,7 +91,7 @@ planner/
 
 ### Proxy (`planner-proxy/`)
 
-- **Traefik v2.9.6** for local development reverse proxy
+- **Traefik v3.8.3** for local development reverse proxy (downloaded on demand and checksum-verified by `planner-proxy/start.sh`)
 - Routes: web UI on port 3000, API on port 8080, proxy listens on port 9008
 - Only used in development; production uses the all-in-one container
 
@@ -100,6 +100,15 @@ planner/
 - Multi-stage build: builder stage compiles server + generates web, runtime stage uses `node:26-alpine`
 - Single container serves both API and static web files (`dist/App.js` serves the API and the generated `web/` directory)
 - The runtime runs as the non-root `node` user (UID/GID 1000); `/data` must be writable by that user (existing root-owned data needs `chown -R 1000:1000`)
+- The runtime image defines a `HEALTHCHECK` against `http://127.0.0.1:8080/api/status`
+
+### Pinned images and dependencies
+
+Image references and CI inputs are pinned and bumped deliberately:
+
+- **Dockerfile**: both stages use the `node:26-alpine` digest (`docker buildx imagetools inspect node:26-alpine` to resolve a new one); whisper.cpp is pinned by `WHISPER_CPP_VERSION` and the `WHISPER_CPP_COMMIT` assertion, so update both together.
+- **App image tag**: `docs/deployments/docker-compose/planner/docker-compose.yaml` and `docs/deployments/kubernetes/planner/kustomization.yaml` pin the application version (root `package.json`); bump them with the version.
+- **CI**: the PostgreSQL service image is pinned by digest, GitHub Actions are pinned by commit SHA with a `# vX.Y.Z` comment, and the kubeconform tarball is verified against its SHA-256 checksum in `.github/workflows/helm-chart.yml`. `planner-proxy/start.sh` pins the Traefik release and checksums per architecture.
 
 ## Session policy
 
@@ -135,6 +144,7 @@ GitHub Actions workflows are defined in `.github/workflows/`, reusing shared wor
 
 - **`main-build.yml`**: On push to `main`. Runs `npm run build`, `npm run lint`, `npm run test` on `planner-server` and `planner-web`, then builds & pushes multi-arch Docker image to Docker Hub.
 - **`pr-check.yml`**: On PR to `main`. Runs `npm run build`, `npm run lint`, `npm run test` on `planner-server` and `planner-web`, then builds & pushes the immutable `beta-pr-<number>` Docker image and also moves the shared `beta` tag to that PR build, so deployments tracking `beta` preview PR changes.
+- **`helm-chart.yml`**: On PR to `main` and push to `main` when `charts/planner/**` or the workflow changes. Runs `helm lint` (default, postgres, agent), `helm dependency build`, `helm package`, `helm template` (default, postgres, full, agent, network policy) with resource/RBAC/PDB/NetworkPolicy assertions, and validates the rendered manifests with kubeconform.
 - **`postgres-migration-tests.yml`**: On PR to `main` and push to `main`. Replays the complete PostgreSQL migration chain (fresh install + upgrade from a pre-task-template schema) against a `postgres:16-alpine` service container.
 
 Secrets required in GitHub repository:

@@ -13,6 +13,9 @@ on:
       - ".github/workflows/helm-chart.yml"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: helm-chart-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -21,9 +24,9 @@ jobs:
   lint-template-validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: azure/setup-helm@v5.1.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.22.2
 
@@ -56,6 +59,9 @@ jobs:
       - name: helm template (agent enabled)
         run: helm template planner charts/planner --namespace planner -f charts/planner/ci/agent-values.yaml > /tmp/agent.yaml
 
+      - name: helm template (network policy deny-all)
+        run: helm template planner charts/planner --namespace planner --set networkPolicy.enabled=true > /tmp/netpol.yaml
+
       - name: assert agent renders only when enabled
         run: |
           set -euo pipefail
@@ -68,6 +74,13 @@ jobs:
           test "$(yq ea 'select(.kind == "ConfigMap" and .metadata.name == "planner-planner-llm-agent-actions") | .kind' /tmp/agent.yaml)" = "ConfigMap"
           test -n "$(yq ea 'select(.kind == "ServiceAccount") | .kind' /tmp/agent.yaml)"
           test -n "$(yq ea 'select(.kind == "ClusterRoleBinding") | .kind' /tmp/agent.yaml)"
+
+          # RBAC binds only the created ServiceAccount and the CRB name is namespace-scoped
+          CRB='select(.kind == "ClusterRoleBinding")'
+          test "$(yq ea "$CRB | .metadata.name" /tmp/agent.yaml)" = "planner-planner-llm-agent-planner"
+          test "$(yq ea "$CRB | .subjects[0].kind" /tmp/agent.yaml)" = "ServiceAccount"
+          test "$(yq ea "$CRB | .subjects[0].name" /tmp/agent.yaml)" = "planner-planner-llm-agent"
+          test "$(yq ea "$CRB | .subjects[0].namespace" /tmp/agent.yaml)" = "planner"
 
           # hardening/wiring acceptance criteria (UID/GID are pod-level)
           D='select(.kind == "Deployment" and .metadata.name == "planner-planner-llm-agent")'
@@ -83,11 +96,43 @@ jobs:
           test "$(yq ea "$D | .spec.template.spec.containers[0].volumeMounts[] | select(.mountPath == \"/etc/planner\") | has(\"subPath\") | not" /tmp/agent.yaml)" = "true"
           test "$(grep -c '/data/heartbeat' /tmp/agent.yaml)" -ge 3
 
+          # default parent resources are sized for the embedded STT engine
+          P='select(.kind == "Deployment" and .metadata.name == "planner")'
+          test "$(yq ea "$P | .spec.template.spec.containers[0].resources.requests.cpu" /tmp/sqlite.yaml)" = "250m"
+          test "$(yq ea "$P | .spec.template.spec.containers[0].resources.requests.memory" /tmp/sqlite.yaml)" = "512Mi"
+          test "$(yq ea "$P | .spec.template.spec.containers[0].resources.limits.cpu" /tmp/sqlite.yaml)" = "2"
+          test "$(yq ea "$P | .spec.template.spec.containers[0].resources.limits.memory" /tmp/sqlite.yaml)" = "2Gi"
+
+          # the PDB is rendered only when replicaCount > 1 (full-values uses 2)
+          test -z "$(yq ea 'select(.kind == "PodDisruptionBudget") | .kind' /tmp/sqlite.yaml)"
+          test "$(yq ea 'select(.kind == "PodDisruptionBudget" and .metadata.name == "planner") | .kind' /tmp/full.yaml)" = "PodDisruptionBudget"
+
+          # NetworkPolicy denies egress explicitly when the egress list is empty
+          NP='select(.kind == "NetworkPolicy")'
+          test "$(yq ea "$NP | .spec.policyTypes | join(\",\")" /tmp/netpol.yaml)" = "Ingress,Egress"
+          test "$(yq ea "$NP | .spec.egress | length" /tmp/netpol.yaml)" = "0"
+
+      - name: assert agent RBAC requires a dedicated ServiceAccount
+        run: |
+          set -euo pipefail
+          if helm template planner charts/planner --namespace planner \
+              -f charts/planner/ci/agent-values.yaml \
+              --set planner-llm-agent.serviceAccount.create=false > /tmp/rbac-fail.yaml 2>&1; then
+            echo "ERROR: helm template must fail when rbac.create=true and serviceAccount.create=false"
+            exit 1
+          fi
+          grep -q "rbac.create requires serviceAccount.create=true" /tmp/rbac-fail.yaml
+
       - name: Install kubeconform
-        run: curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz | tar xz -C /tmp kubeconform
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  /tmp/kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp kubeconform
 
       - name: kubeconform validate
         run: |
-          for f in /tmp/sqlite.yaml /tmp/postgres.yaml /tmp/full.yaml /tmp/agent.yaml; do
+          for f in /tmp/sqlite.yaml /tmp/postgres.yaml /tmp/full.yaml /tmp/agent.yaml /tmp/netpol.yaml; do
             /tmp/kubeconform -strict -summary -kubernetes-version 1.30.0 "$f"
           done

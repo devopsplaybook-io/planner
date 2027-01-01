@@ -44,6 +44,9 @@ const sttQueues: Record<SttPriority, SttQueueEntry[]> = {
   batch: [],
 };
 let sttWorkerRunning = false;
+const activeChildren = new Set<childProcess.ChildProcess>();
+let sttShuttingDown = false;
+const SHUTDOWN_KILL_GRACE_MS = 2000;
 
 async function drainSttQueue(): Promise<void> {
   if (sttWorkerRunning) {
@@ -52,6 +55,9 @@ async function drainSttQueue(): Promise<void> {
   sttWorkerRunning = true;
   try {
     for (;;) {
+      if (sttShuttingDown) {
+        break;
+      }
       const entry =
         sttQueues.interactive.shift() ?? sttQueues.batch.shift();
       if (!entry) {
@@ -73,6 +79,9 @@ function enqueueLane<T>(
   priority: SttPriority,
   run: () => Promise<T>,
 ): Promise<T> {
+  if (sttShuttingDown) {
+    return Promise.reject(new Error("Server shutting down"));
+  }
   return new Promise<T>((resolve, reject) => {
     sttQueues[priority].push({
       run,
@@ -159,7 +168,14 @@ function runProcess(
   timeoutMs: number,
   onSpawn?: (child: childProcess.ChildProcessWithoutNullStreams) => void,
 ): ReturnType<typeof RunBoundedProcess> {
-  return RunBoundedProcess(command, args, timeoutMs, { onSpawn });
+  return RunBoundedProcess(command, args, timeoutMs, {
+    onSpawn: (child) => {
+      activeChildren.add(child);
+      child.once("close", () => activeChildren.delete(child));
+      child.once("error", () => activeChildren.delete(child));
+      onSpawn?.(child);
+    },
+  });
 }
 
 function resolveModelPath(config: Config, model?: string): string {
@@ -558,6 +574,9 @@ async function transcribe(
   language: string | null,
   options: SttWhisperCppTranscribeOptions,
 ): Promise<SttWhisperCppResult> {
+  if (sttShuttingDown) {
+    throw new Error("Server shutting down");
+  }
   const modelName = options.model || config.STT_EMBEDDED_MODEL;
   const modelPath = resolveModelPath(config, modelName);
   const threads = options.threads ?? SttWhisperCppGetThreads(config);
@@ -661,4 +680,39 @@ export async function SttWhisperCppTranscribe(
   return enqueueLane(priority, () =>
     transcribe(config, audioFilePath, language, options),
   );
+}
+
+/**
+ * Stops the embedded STT engine during graceful server shutdown: queued
+ * (not-yet-started) transcriptions are rejected and active ffmpeg/whisper-cli
+ * child processes receive SIGTERM, then SIGKILL after a short grace.
+ */
+export function SttWhisperCppShutdown(): void {
+  sttShuttingDown = true;
+  const error = new Error("Server shutting down");
+  for (const priority of ["interactive", "batch"] as SttPriority[]) {
+    for (const entry of sttQueues[priority].splice(0)) {
+      entry.reject(error);
+    }
+  }
+  for (const child of activeChildren) {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Process already gone
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Process already gone
+      }
+    }, SHUTDOWN_KILL_GRACE_MS);
+    timer.unref();
+  }
+}
+
+/** Clears the shutdown latch set by SttWhisperCppShutdown (tests). */
+export function SttWhisperCppResetShutdownForTests(): void {
+  sttShuttingDown = false;
 }
