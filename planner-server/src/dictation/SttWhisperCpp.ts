@@ -3,6 +3,7 @@ import * as childProcess from "child_process";
 import * as fs from "fs-extra";
 import { promises as fsp } from "fs";
 import * as path from "path";
+import type { Span } from "@opentelemetry/api";
 import { v4 as uuidv4 } from "uuid";
 import { Config } from "../Config";
 import {
@@ -14,6 +15,7 @@ import {
   DICTATION_SEGMENTS_MAX,
 } from "./DictationTypes";
 import { DictationTelemetryStartSpan } from "./DictationTelemetry";
+import { RunBoundedProcess } from "./ProcessCapture";
 
 const logger = console;
 
@@ -32,8 +34,8 @@ const MIN_SPEECH_DURATION_MS = 300;
 export type SttPriority = "interactive" | "batch";
 
 interface SttQueueEntry {
-  run: () => Promise<SttWhisperCppResult>;
-  resolve: (value: SttWhisperCppResult) => void;
+  run: () => Promise<unknown>;
+  resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
 }
 
@@ -67,16 +69,31 @@ async function drainSttQueue(): Promise<void> {
   }
 }
 
-function enqueueTranscription(
+function enqueueLane<T>(
   priority: SttPriority,
-  run: () => Promise<SttWhisperCppResult>,
-): Promise<SttWhisperCppResult> {
-  return new Promise((resolve, reject) => {
-    sttQueues[priority].push({ run, resolve, reject });
+  run: () => Promise<T>,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    sttQueues[priority].push({
+      run,
+      resolve: resolve as (value: unknown) => void,
+      reject,
+    });
     if (!sttWorkerRunning) {
       void drainSttQueue();
     }
   });
+}
+
+/**
+ * Runs a batch-lane task (e.g. silence detection or other long-form work)
+ * through the same two-lane scheduler as embedded transcription, so queued
+ * interactive recordings always run before it.
+ */
+export function SttWhisperCppScheduleBatch<T>(
+  run: () => Promise<T>,
+): Promise<T> {
+  return enqueueLane("batch", run);
 }
 
 export interface SttWhisperCppResult {
@@ -99,6 +116,8 @@ export interface SttWhisperCppTranscribeOptions {
   onSpawn?: (child: childProcess.ChildProcessWithoutNullStreams) => void;
   /** Queue lane: interactive recordings overtake long-form batch chunks. */
   priority?: SttPriority;
+  /** Parent span of the job/import root trace */
+  parentSpan?: Span;
 }
 
 export interface SttWhisperCppPrepareOptions {
@@ -134,47 +153,13 @@ interface ModelState {
 
 const modelStates = new Map<string, ModelState>();
 
-interface ProcessResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
 function runProcess(
   command: string,
   args: string[],
   timeoutMs: number,
   onSpawn?: (child: childProcess.ChildProcessWithoutNullStreams) => void,
-): Promise<ProcessResult> {
-  return new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const child = childProcess.spawn(command, args);
-    onSpawn?.(child);
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error(`${command} timed out after ${timeoutMs} ms`));
-        return;
-      }
-      resolve({ code, stdout, stderr });
-    });
-  });
+): ReturnType<typeof RunBoundedProcess> {
+  return RunBoundedProcess(command, args, timeoutMs, { onSpawn });
 }
 
 function resolveModelPath(config: Config, model?: string): string {
@@ -580,7 +565,7 @@ async function transcribe(
 
   const prepareSpan = DictationTelemetryStartSpan(
     "dictation.model_prepare",
-    undefined,
+    options.parentSpan,
     { "stt.model": modelName, "stt.engine": "embedded" },
   );
   try {
@@ -594,7 +579,10 @@ async function transcribe(
 
   const wavPath = path.join(config.TMP_DIR, "dictation", `${uuidv4()}.wav`);
   try {
-    const decodeSpan = DictationTelemetryStartSpan("dictation.decode");
+    const decodeSpan = DictationTelemetryStartSpan(
+      "dictation.decode",
+      options.parentSpan,
+    );
     try {
       await fs.ensureDir(path.dirname(wavPath));
       await decodeToWav(audioFilePath, wavPath, trimSilence);
@@ -614,14 +602,18 @@ async function transcribe(
       throw new SttNoSpeechError();
     }
 
-    const sttSpan = DictationTelemetryStartSpan("dictation.stt", undefined, {
-      "stt.engine": "embedded",
-      "stt.model": modelName,
-      "stt.threads": threads,
-      ...(audioDurationMs !== null
-        ? { "audio.duration_ms": audioDurationMs }
-        : {}),
-    });
+    const sttSpan = DictationTelemetryStartSpan(
+      "dictation.stt",
+      options.parentSpan,
+      {
+        "stt.engine": "embedded",
+        "stt.model": modelName,
+        "stt.threads": threads,
+        ...(audioDurationMs !== null
+          ? { "audio.duration_ms": audioDurationMs }
+          : {}),
+      },
+    );
     const sttStart = Date.now();
     try {
       const { text, segments } = await transcribeWithWhisperCli(
@@ -666,7 +658,7 @@ export async function SttWhisperCppTranscribe(
 ): Promise<SttWhisperCppResult> {
   const priority: SttPriority =
     options.priority === "batch" ? "batch" : "interactive";
-  return enqueueTranscription(priority, () =>
+  return enqueueLane(priority, () =>
     transcribe(config, audioFilePath, language, options),
   );
 }

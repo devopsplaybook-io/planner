@@ -22,7 +22,11 @@ import {
   DictationDataGetInFlightForUser,
 } from "./DictationData";
 import { DictationJobTtlMs } from "./Dictation";
-import { NormalizeLanguage } from "./DictationRoutes";
+import { ResolveDictationLanguage } from "./DictationRoutes";
+import {
+  SaveUploadToFile,
+  UploadTooLargeError,
+} from "./DictationUpload";
 import {
   DictationLongformStartJob,
   ProbeAudioDurationMs,
@@ -110,31 +114,28 @@ export class DictationImportRoutes {
               part.file.resume();
               continue;
             }
-            const writeStream = fs.createWriteStream(tempPath);
-            part.file.on("data", (chunk: Buffer) => {
-              audioSize += chunk.length;
-              if (audioSize > maxBytes && !tooLarge) {
+            try {
+              const saved = await SaveUploadToFile(
+                part.file,
+                tempPath,
+                maxBytes,
+              );
+              audioSize = saved.size;
+              if (saved.tooLarge) {
                 tooLarge = true;
-                part.file.destroy();
               }
-            });
-            await new Promise<void>((resolve) => {
-              part.file.pipe(writeStream);
-              part.file.on("error", () => {
+            } catch (error) {
+              if (error instanceof UploadTooLargeError) {
+                tooLarge = true;
+              } else {
                 writeError = true;
-                resolve();
-              });
-              writeStream.on("error", () => {
-                writeError = true;
-                resolve();
-              });
-              writeStream.on("finish", () => resolve());
-              part.file.on("close", () => resolve());
-            });
+              }
+            }
           }
         } catch (error) {
           await fs.remove(tempPath).catch(() => undefined);
           if (
+            tooLarge ||
             (error as { code?: string })?.code === "FST_REQ_FILE_TOO_LARGE"
           ) {
             return res.status(413).send({ error: "Audio file too large" });
@@ -163,6 +164,16 @@ export class DictationImportRoutes {
             error: "Invalid: audio file (wav, mp3, m4a or webm expected)",
           });
         }
+
+        const languageResult = ResolveDictationLanguage(
+          fields.language,
+          this.config,
+        );
+        if (!languageResult.valid) {
+          await cleanup();
+          return res.status(400).send({ error: "Invalid: language" });
+        }
+        const language = languageResult.language;
 
         const clientId = (fields.clientId || "").trim();
         if (clientId.length > 100) {
@@ -215,6 +226,17 @@ export class DictationImportRoutes {
             .status(400)
             .send({ error: "Invalid: the audio duration cannot be read" });
         }
+        const minDurationSeconds =
+          this.config.DICTATION_IMPORT_MIN_DURATION_SECONDS;
+        if (
+          minDurationSeconds > 0 &&
+          durationMs < minDurationSeconds * 1000
+        ) {
+          await cleanup();
+          return res.status(400).send({
+            error: "Audio is shorter than the import minimum",
+          });
+        }
         if (
           durationMs >
           this.config.DICTATION_IMPORT_MAX_DURATION_SECONDS * 1000
@@ -248,10 +270,6 @@ export class DictationImportRoutes {
           return res.status(400).send({ error: "Invalid audio upload" });
         }
 
-        const language = NormalizeLanguage(
-          fields.language,
-          this.config.DICTATION_LANGUAGE,
-        );
         try {
           await DictationDataCreate({
             id: jobId,

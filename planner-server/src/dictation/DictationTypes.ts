@@ -12,6 +12,15 @@ export type DictationJobSource =
   | "quick_capture"
   | "import";
 
+/** Every accepted job origin. */
+export const DICTATION_JOB_SOURCES: DictationJobSource[] = [
+  "dictation",
+  "voice_comment",
+  "inline",
+  "quick_capture",
+  "import",
+];
+
 /** Sources that must never starve behind long-form batch work. */
 export const DICTATION_INTERACTIVE_SOURCES: DictationJobSource[] = [
   "dictation",

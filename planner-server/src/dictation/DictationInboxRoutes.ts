@@ -25,14 +25,20 @@ import {
   DictationDataDelete,
   DictationDataGetForUser,
   DictationDataListInbox,
-  DictationDataMarkConverted,
+  DictationDataClaimConverted,
   DictationDataCountUnreadSince,
   DictationDataSetArchived,
+  DictationDataSetConvertedTarget,
+  DictationJobListRecord,
   DictationJobRecord,
   DictationJobSource,
   DictationJobStatus,
 } from "./DictationData";
-import { DictationProgress } from "./DictationTypes";
+import {
+  DictationProgress,
+  DICTATION_JOB_SOURCES,
+} from "./DictationTypes";
+import { DbUtilsTransaction } from "../utils/DbUtils";
 import {
   DictationTelemetryRecordConversion,
 } from "./DictationTelemetry";
@@ -64,9 +70,18 @@ export interface DictationInboxItem {
   error: "failed" | null;
 }
 
+type DictationInboxRecord = DictationJobRecord | DictationJobListRecord;
+
+function recordText(record: DictationInboxRecord): string {
+  if ("preview" in record) {
+    return record.preview || "";
+  }
+  return record.polishedText || record.rawTranscript || "";
+}
+
 /** Plain, bounded two-line preview: never raw markdown or long content. */
-export function InboxPreview(record: DictationJobRecord): string {
-  const text = record.polishedText || record.rawTranscript || "";
+export function InboxPreview(record: DictationInboxRecord): string {
+  const text = recordText(record);
   return text
     .replace(/[#*_`>~[\]]/g, " ")
     .replace(/\s+/g, " ")
@@ -74,7 +89,7 @@ export function InboxPreview(record: DictationJobRecord): string {
     .slice(0, MAX_PREVIEW_CHARS);
 }
 
-export function BuildInboxItem(record: DictationJobRecord): DictationInboxItem {
+export function BuildInboxItem(record: DictationInboxRecord): DictationInboxItem {
   return {
     id: record.id,
     source: record.source,
@@ -112,13 +127,13 @@ export function SplitChecklistItems(text: string): string[] {
 
 /** Title from an explicit value or the first transcript line. */
 export function InboxConvertTitle(
-  record: DictationJobRecord,
+  record: DictationInboxRecord,
   explicit: unknown,
 ): string {
   if (typeof explicit === "string" && explicit.trim()) {
     return explicit.trim().slice(0, 200);
   }
-  const text = record.polishedText || record.rawTranscript || "";
+  const text = recordText(record);
   const firstLine = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   return (firstLine || "Dictation").slice(0, 200);
 }
@@ -134,11 +149,10 @@ function normalizeStatus(value: string | undefined): DictationJobStatus | null {
 }
 
 function normalizeSource(value: string | undefined): DictationJobSource | null {
-  return value === "dictation" ||
-    value === "inline" ||
-    value === "quick_capture" ||
-    value === "import" ||
-    value === "voice_comment"
+  if (!value) {
+    return null;
+  }
+  return (DICTATION_JOB_SOURCES as string[]).includes(value)
     ? (value as DictationJobSource)
     : null;
 }
@@ -346,17 +360,28 @@ export class DictationInboxRoutes {
           typeof req.body?.taskId === "string" ? req.body.taskId.trim() : "";
 
         try {
-          const outcome = await this.convert(
-            userSession,
-            record,
-            target,
-            { text, title, projectId, taskId },
-          );
-          await DictationDataMarkConverted(
-            record.id,
-            target,
-            outcome.targetId,
-          );
+          const outcome = await DbUtilsTransaction(async () => {
+            const claimed = await DictationDataClaimConverted(
+              record.id,
+              userSession.userId,
+              target,
+            );
+            if (claimed === 0) {
+              throw this.failure(409, "This dictation was already converted");
+            }
+            const created = await this.convert(
+              userSession,
+              record,
+              target,
+              { text, title, projectId, taskId },
+            );
+            await DictationDataSetConvertedTarget(
+              record.id,
+              userSession.userId,
+              created.targetId,
+            );
+            return created;
+          });
           DictationTelemetryRecordConversion(target, "ok");
           return res.status(201).send({ type: target, targetId: outcome.targetId });
         } catch (error) {
@@ -409,9 +434,7 @@ export class DictationInboxRoutes {
         task.projectId = project.id;
         task.title = input.title;
         task.description = input.text;
-        task.status = project.statuses.includes("Todo")
-          ? "Todo"
-          : project.statuses[0] || task.status;
+        task.status = project.statuses[0] || task.status;
         task.assignees = [{ userId: userSession.userId }];
         await TasksDataAdd(task);
         await recordTaskUpdate(

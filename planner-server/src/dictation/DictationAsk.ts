@@ -174,8 +174,12 @@ async function answerDueTasks(
   to: string,
   label: string,
 ): Promise<DeterministicAnswer> {
+  const visibleTo =
+    userSession.role === "admin"
+      ? undefined
+      : { userId: userSession.userId as string };
   const tasks = await TasksDataList({
-    visibleTo: { userId: userSession.userId as string },
+    visibleTo,
     dueFrom: from,
     dueTo: to,
     limit: ASK_ITEM_LIMIT,
@@ -290,7 +294,7 @@ async function answerRecentDictations(
     };
   }
   const titles = recent
-    .map((job) => firstLineTitle(job.polishedText || job.rawTranscript))
+    .map((job) => firstLineTitle(job.preview))
     .filter((title) => title.length > 0)
     .slice(0, 10);
   const count = recent.length;

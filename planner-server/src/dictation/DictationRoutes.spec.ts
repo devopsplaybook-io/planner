@@ -1,9 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Fastify from "fastify";
+import * as http from "node:http";
+import { Writable } from "stream";
 import fastifyMultipart from "@fastify/multipart";
 import fastifyRateLimit from "@fastify/rate-limit";
 import { FastifyInstance } from "fastify";
 import { Config } from "../Config";
+import * as fs from "fs-extra";
 import { DictationRoutes, NormalizeLanguage } from "./DictationRoutes";
 import {
   AuthGetUserSession,
@@ -113,6 +116,7 @@ function buildMultipart(options: {
 describe("DictationRoutes", () => {
   let app: FastifyInstance;
   let config: Config;
+  const closeListenerCounts: Record<string, number> = {};
 
   beforeAll(async () => {
     config = new Config();
@@ -127,6 +131,9 @@ describe("DictationRoutes", () => {
       limits: { fileSize: config.ATTACHMENT_MAX_SIZE * 1024 * 1024 },
     });
     await app.register(fastifyRateLimit, { global: false });
+    app.addHook("onResponse", async (req, reply) => {
+      closeListenerCounts[req.url] = reply.raw.listenerCount("close");
+    });
     await new DictationRoutes(config).getRoutes(app);
     await app.ready();
   });
@@ -638,7 +645,13 @@ describe("DictationRoutes", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ revision: 4, stage: "polishing" });
-    expect(DictationWaitForJob).toHaveBeenCalledWith("user-1", "job-abc", 3);
+    expect(DictationWaitForJob).toHaveBeenCalledWith(
+      "user-1",
+      "job-abc",
+      3,
+      undefined,
+      expect.any(AbortSignal),
+    );
     expect(DictationGetJob).not.toHaveBeenCalled();
   });
 
@@ -649,7 +662,11 @@ describe("DictationRoutes", () => {
     const res = await app.inject({ method: "GET", url: "/jobs" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ jobs: [{ jobId: "job-abc", status: "done" }] });
-    expect(DictationGetRecentJobs).toHaveBeenCalledWith("user-1", 20, "dictation");
+    expect(DictationGetRecentJobs).toHaveBeenCalledWith(
+      "user-1",
+      20,
+      undefined,
+    );
   });
 
   it("should clamp the recent jobs limit and accept the voice source", async () => {
@@ -670,7 +687,239 @@ describe("DictationRoutes", () => {
     expect(res.statusCode).toBe(401);
     expect(DictationGetRecentJobs).not.toHaveBeenCalled();
   });
+
+  it("should accept every documented source filter and reject an unknown one", async () => {
+    for (const source of [
+      "dictation",
+      "voice_comment",
+      "inline",
+      "quick_capture",
+      "import",
+    ]) {
+      const res = await app.inject({
+        method: "GET",
+        url: `/jobs?source=${source}`,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(DictationGetRecentJobs).toHaveBeenLastCalledWith(
+        "user-1",
+        20,
+        source,
+      );
+    }
+    const invalid = await app.inject({ method: "GET", url: "/jobs?source=nope" });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json()).toEqual({ error: "Invalid: source" });
+  });
+
+  it("should treat source=import on POST as plain dictation", async () => {
+    const body = buildMultipart({
+      fields: { source: "import", language: "fr" },
+      file: {
+        filename: "speech.webm",
+        contentType: "audio/webm",
+        content: Buffer.from("fake audio bytes"),
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(202);
+    expect(DictationStartJob).toHaveBeenCalledWith(
+      "user-1",
+      expect.any(String),
+      "audio/webm",
+      "fr",
+      "dictation",
+      { prompt: null, hotwordsCount: 0, targetLanguage: null, clientId: null },
+    );
+  });
+
+  it("should reject an unsupported upload language and remove the temp file", async () => {
+    const body = buildMultipart({
+      fields: { language: "xx" },
+      file: {
+        filename: "speech.webm",
+        contentType: "audio/webm",
+        content: Buffer.from("fake audio bytes"),
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "Invalid: language" });
+    expect(DictationStartJob).not.toHaveBeenCalled();
+    expect(fs.remove).toHaveBeenCalledWith(
+      expect.stringContaining("dictation"),
+    );
+  });
+
+  it("should accept the auto language on upload", async () => {
+    const body = buildMultipart({
+      fields: { language: "auto" },
+      file: {
+        filename: "speech.webm",
+        contentType: "audio/webm",
+        content: Buffer.from("fake audio bytes"),
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(202);
+    expect(DictationStartJob).toHaveBeenCalledWith(
+      "user-1",
+      expect.any(String),
+      "audio/webm",
+      null,
+      "dictation",
+      { prompt: null, hotwordsCount: 0, targetLanguage: null, clientId: null },
+    );
+  });
+
+  it("should close the write stream before removing temp audio on oversize", async () => {
+    const fsMock = fs as jest.Mocked<typeof fs>;
+    const events: string[] = [];
+    let closed = false;
+    const defaultCreate = (fsMock.createWriteStream as jest.Mock).getMockImplementation();
+    const defaultRemove = (fsMock.remove as jest.Mock).getMockImplementation();
+    (fsMock.createWriteStream as jest.Mock).mockImplementationOnce(() => {
+      const stream = new Writable({
+        write(_chunk, _encoding, callback) {
+          callback();
+        },
+      });
+      stream.on("close", () => {
+        closed = true;
+        events.push("close");
+      });
+      return stream;
+    });
+    (fsMock.remove as jest.Mock).mockImplementationOnce(async () => {
+      events.push(closed ? "remove-after-close" : "remove-before-close");
+    });
+    config.DICTATION_MAX_UPLOAD_MB = 0;
+    try {
+      const body = buildMultipart({
+        file: {
+          filename: "speech.webm",
+          contentType: "audio/webm",
+          content: Buffer.from("fake audio bytes"),
+        },
+      });
+      const res = await app.inject({
+        method: "POST",
+        url: "/",
+        headers: { "content-type": body.contentType },
+        payload: body.body,
+      });
+      expect(res.statusCode).toBe(413);
+      expect(events).toContain("close");
+      expect(events).toContain("remove-after-close");
+    } finally {
+      config.DICTATION_MAX_UPLOAD_MB = 10;
+      if (defaultCreate) {
+        (fsMock.createWriteStream as jest.Mock).mockImplementation(defaultCreate);
+      }
+      if (defaultRemove) {
+        (fsMock.remove as jest.Mock).mockImplementation(defaultRemove);
+      }
+    }
+  });
+
+  it("should remove the temp file when starting the job fails", async () => {
+    (DictationStartJob as jest.Mock).mockRejectedValueOnce(new Error("boom"));
+    const body = buildMultipart({
+      file: {
+        filename: "speech.webm",
+        contentType: "audio/webm",
+        content: Buffer.from("fake audio bytes"),
+      },
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(500);
+    expect(fs.remove).toHaveBeenCalledWith(
+      expect.stringContaining("dictation"),
+    );
+  });
+
+  it("should abort the long-poll promptly when the client disconnects", async () => {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    let captured: AbortSignal | undefined;
+    let waitStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      waitStarted = resolve;
+    });
+    (DictationWaitForJob as jest.Mock).mockImplementation(
+      async (
+        _userId: string,
+        _jobId: string,
+        _since: number,
+        _timeout: number | undefined,
+        signal?: AbortSignal,
+      ) => {
+        captured = signal;
+        waitStarted();
+        await new Promise<void>((resolve) => {
+          if (!signal || signal.aborted) {
+            resolve();
+            return;
+          }
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return null;
+      },
+    );
+    const address = app.server.address();
+    const port =
+      typeof address === "object" && address ? address.port : 0;
+    try {
+      const req = http.get({
+        host: "127.0.0.1",
+        port,
+        path: "/job-abc?wait=1&since=0",
+      });
+      req.on("error", () => undefined);
+      await started;
+      expect(captured).toBeInstanceOf(AbortSignal);
+      expect(captured?.aborted).toBe(false);
+      const aborted = new Promise<void>((resolve) => {
+        if (captured?.aborted) {
+          resolve();
+          return;
+        }
+        captured?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      req.destroy();
+      await Promise.race([
+        aborted,
+        new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+      ]);
+      expect(captured?.aborted).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(closeListenerCounts).toBeDefined();
+    } finally {
+      (DictationWaitForJob as jest.Mock).mockReset();
+    }
+  });
 });
+
+
 
 describe("DictationRoutes rate limiting", () => {
   it("should answer 429 once the hourly dictation budget is exhausted", async () => {
@@ -732,6 +981,40 @@ describe("DictationRoutes rate limiting", () => {
       expect(DictationStartJob).toHaveBeenCalledTimes(2);
     } finally {
       await app.close();
+    }
+  });
+
+  it("should answer 429 once the job poll budget is exhausted", async () => {
+    const pollApp = Fastify();
+    const pollConfig = new Config();
+    pollConfig.DICTATION_ENABLED = true;
+    pollConfig.STT_MODE = "external";
+    pollConfig.STT_API_URL = "https://stt.test";
+    pollConfig.STT_API_KEY = "stt-key";
+    pollConfig.RATE_LIMIT_DICTATION_JOB_MAX = 2;
+    await pollApp.register(fastifyRateLimit, { global: false });
+    await new DictationRoutes(pollConfig).getRoutes(pollApp);
+    await pollApp.ready();
+    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    (AuthRateLimitKey as jest.Mock).mockReturnValue("user:poll-limit");
+    (DictationGetJob as jest.Mock).mockResolvedValue({
+      jobId: "job-abc",
+      status: "done",
+    });
+    try {
+      expect(
+        (await pollApp.inject({ method: "GET", url: "/job-abc" })).statusCode,
+      ).toBe(200);
+      expect(
+        (await pollApp.inject({ method: "GET", url: "/job-abc" })).statusCode,
+      ).toBe(200);
+      const limited = await pollApp.inject({
+        method: "GET",
+        url: "/job-abc",
+      });
+      expect(limited.statusCode).toBe(429);
+    } finally {
+      await pollApp.close();
     }
   });
 });

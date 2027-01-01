@@ -1,4 +1,5 @@
 import axios from "axios";
+import type { Span } from "@opentelemetry/api";
 import { openAsBlob } from "fs";
 import { v4 as uuidv4 } from "uuid";
 import * as fs from "fs-extra";
@@ -29,6 +30,7 @@ import {
 } from "./SttWhisperCpp";
 import {
   DictationJobKind,
+  DictationJobListRecord,
   DictationJobRecord,
   DictationJobSource,
   DictationDataCreate,
@@ -214,18 +216,55 @@ const inFlightJobIds = new Map<string, string>();
 // jobId -> long-poll waiters resolved on every persisted change
 const waiters = new Map<string, Set<() => void>>();
 
-function buildView(record: DictationJobRecord): DictationJobView {
-  const hasRaw = !!record.rawTranscript;
-  const result: DictationResult | null = hasRaw
-    ? {
-        rawTranscript: record.rawTranscript as string,
-        polishedText: record.polishedText,
-        polished: record.polished,
-        actions: record.actions,
-        actionsAvailable: record.actionsAvailable,
-        segments: record.segments,
-      }
-    : null;
+function buildView(
+  record: DictationJobRecord | DictationJobListRecord,
+): DictationJobView {
+  const isListRecord = !("rawTranscript" in record);
+  let hasRaw: boolean;
+  let hasPolishedText: boolean;
+  let actionsAvailable: boolean;
+  let result: DictationResult | null;
+  let transcriptSegments: TimestampedTranscriptSegment[] | null;
+  let summary: string | null;
+  let decisions: string[];
+  if (isListRecord) {
+    const list = record as DictationJobListRecord;
+    hasRaw = list.hasRaw;
+    hasPolishedText = list.hasPolishedText;
+    actionsAvailable = list.actionsAvailable;
+    result =
+      hasRaw || list.preview.length > 0
+        ? {
+            rawTranscript: list.preview,
+            polishedText: null,
+            polished: false,
+            actions: [],
+            actionsAvailable: list.actionsAvailable,
+            segments: null,
+          }
+        : null;
+    transcriptSegments = null;
+    summary = null;
+    decisions = [];
+  } else {
+    const full = record as DictationJobRecord;
+    hasRaw = !!full.rawTranscript;
+    hasPolishedText = full.polishedText !== null;
+    actionsAvailable = full.actionsAvailable;
+    result = hasRaw
+      ? {
+          rawTranscript: full.rawTranscript as string,
+          polishedText: full.polishedText,
+          polished: full.polished,
+          actions: full.actions,
+          actionsAvailable: full.actionsAvailable,
+          segments: full.segments,
+        }
+      : null;
+    transcriptSegments = full.transcriptSegments;
+    summary = full.summary;
+    decisions = full.decisions;
+  }
   let engineState: DictationJobView["engineState"] = "ready";
   if (record.engine === "embedded" && config) {
     engineState = SttWhisperCppGetStatus(config, record.model ?? undefined).state;
@@ -243,8 +282,8 @@ function buildView(record: DictationJobRecord): DictationJobView {
     result,
     availability: {
       rawTranscript: hasRaw,
-      polishedText: record.polishedText !== null,
-      actions: record.actionsAvailable,
+      polishedText: hasPolishedText,
+      actions: actionsAvailable,
     },
     timings: {
       queueMs: record.queueMs,
@@ -256,9 +295,9 @@ function buildView(record: DictationJobRecord): DictationJobView {
     },
     engineState,
     error: record.error,
-    transcriptSegments: record.transcriptSegments,
-    summary: record.summary,
-    decisions: record.decisions,
+    transcriptSegments,
+    summary,
+    decisions,
     segmentsDone: record.segmentsDone,
     segmentsTotal: record.segmentsTotal,
     archivedAt: record.archivedAt,
@@ -398,7 +437,11 @@ export async function DictationWaitForJob(
   jobId: string,
   sinceRevision: number,
   timeoutMs = WAIT_DEFAULT_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<DictationJobView | null> {
+  if (signal?.aborted) {
+    return null;
+  }
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let view = await DictationGetJob(userId, jobId);
   if (!view) {
@@ -409,12 +452,25 @@ export async function DictationWaitForJob(
     view.status === "processing" &&
     Date.now() < deadline
   ) {
+    if (signal?.aborted) {
+      return null;
+    }
     const remaining = deadline - Date.now();
-    await waitForNotification(jobId, Math.min(WAIT_RECHECK_MS, remaining));
+    await waitForNotification(
+      jobId,
+      Math.min(WAIT_RECHECK_MS, remaining),
+      signal,
+    );
+    if (signal?.aborted) {
+      return null;
+    }
     view = await DictationGetJob(userId, jobId);
     if (!view) {
       return null;
     }
+  }
+  if (signal?.aborted) {
+    return null;
   }
   return view;
 }
@@ -434,6 +490,7 @@ export function DictationNotifyJobChange(jobId: string): void {
 function waitForNotification(
   jobId: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve) => {
     let settled = false;
@@ -444,10 +501,18 @@ function waitForNotification(
       settled = true;
       clearTimeout(timer);
       waiters.get(jobId)?.delete(finish);
+      signal?.removeEventListener("abort", finish);
       resolve();
     };
     const timer = setTimeout(finish, timeoutMs);
     timer.unref?.();
+    if (signal) {
+      if (signal.aborted) {
+        finish();
+        return;
+      }
+      signal.addEventListener("abort", finish, { once: true });
+    }
     let set = waiters.get(jobId);
     if (!set) {
       set = new Set();
@@ -515,7 +580,15 @@ export async function DictationSweepExpiredJobs(
   now: number = Date.now(),
 ): Promise<number> {
   await DictationCleanupAudioRetention(now);
-  return DictationDataDeleteExpired(new Date(now).toISOString());
+  const nowIso = new Date(now).toISOString();
+  if (!config) {
+    return DictationDataDeleteExpired(nowIso);
+  }
+  const maxAgeMs =
+    Math.max(1, config.DICTATION_AUDIO_RETENTION_DAYS) * DAY_MS;
+  return DictationDataDeleteExpired(nowIso, {
+    keepAudioCreatedAfter: new Date(now - maxAgeMs).toISOString(),
+  });
 }
 
 /**
@@ -527,6 +600,7 @@ async function DictationCleanupAudioRetention(now: number): Promise<void> {
   if (!config) {
     return;
   }
+  const capDisabled = config.DICTATION_AUDIO_KEEP_MAX_MB <= 0;
   const maxBytes =
     Math.max(0, config.DICTATION_AUDIO_KEEP_MAX_MB) * 1024 * 1024;
   const maxAgeMs =
@@ -552,9 +626,13 @@ async function DictationCleanupAudioRetention(now: number): Promise<void> {
       });
       continue;
     }
-    const expired =
-      Date.parse(record.expiresAt) < now ||
-      now - Date.parse(record.dateCreated) > maxAgeMs;
+    const expiresAt = Date.parse(record.expiresAt);
+    const dateCreated = Date.parse(record.dateCreated);
+    const audioExpiresAt = Math.max(
+      Number.isFinite(expiresAt) ? expiresAt : 0,
+      (Number.isFinite(dateCreated) ? dateCreated : now) + maxAgeMs,
+    );
+    const expired = audioExpiresAt < now;
     if (expired) {
       await removeKeptAudio(record.id, audioPath, now);
       continue;
@@ -568,7 +646,7 @@ async function DictationCleanupAudioRetention(now: number): Promise<void> {
   for (const entries of perUser.values()) {
     let total = entries.reduce((sum, entry) => sum + entry.size, 0);
     for (const entry of entries) {
-      if (total <= maxBytes) {
+      if (!capDisabled && total <= maxBytes) {
         break;
       }
       await removeKeptAudio(entry.id, entry.audioPath, now);
@@ -703,7 +781,10 @@ async function runDictationJob(
   root.setAttribute("stt.hotwords.count", options.hotwordsCount ?? 0);
   try {
     const queueMs = Math.max(0, Date.now() - startedAt);
-    const queueSpan = DictationTelemetryStartSpan("dictation.queue");
+    const queueSpan = DictationTelemetryStartSpan(
+      "dictation.queue",
+      root.span ?? undefined,
+    );
     queueSpan.setAttribute("dictation.queue_ms", queueMs);
     queueSpan.end();
 
@@ -713,7 +794,11 @@ async function runDictationJob(
         audioFilePath,
         audioMimeType,
         language,
-        { prompt: options.prompt, priority: options.priority },
+        {
+          prompt: options.prompt,
+          priority: options.priority,
+          parentSpan: root.span ?? undefined,
+        },
       );
     } finally {
       // No audio retention: delete the temp file right after the STT call,
@@ -819,6 +904,7 @@ async function runPostTranscription(
     rawTranscript,
     language,
     targetLanguage,
+    root.span ?? undefined,
   );
   const polishMs = Date.now() - polishStart;
   await DictationDataUpdate(jobId, {
@@ -857,7 +943,10 @@ async function runPostTranscription(
     !!config.LLM_API_KEY && (!phraseMatched || promptText.trim().length > 0);
   if (shouldCallLlm) {
     const actionsStart = Date.now();
-    const actionsSpan = DictationTelemetryStartSpan("dictation.actions");
+    const actionsSpan = DictationTelemetryStartSpan(
+      "dictation.actions",
+      root.span ?? undefined,
+    );
     try {
       const reference = await BuildActionsReference(userId);
       const content = await callLLMWithRetry(
@@ -954,7 +1043,11 @@ export async function DictationTranscribeAudio(
   audioFilePath: string,
   audioMimeType: string,
   language: string | null,
-  options: { prompt?: string | null; priority?: SttPriority } = {},
+  options: {
+    prompt?: string | null;
+    priority?: SttPriority;
+    parentSpan?: Span;
+  } = {},
 ): Promise<DictationAudioResult> {
   if (config.STT_MODE === "embedded") {
     return SttWhisperCppTranscribe(
@@ -965,13 +1058,18 @@ export async function DictationTranscribeAudio(
       {
         prompt: options.prompt ?? null,
         priority: options.priority === "batch" ? "batch" : "interactive",
+        parentSpan: options.parentSpan,
       },
     );
   }
-  const span = DictationTelemetryStartSpan("dictation.stt", undefined, {
-    "stt.engine": "external",
-    "stt.model": config.STT_MODEL,
-  });
+  const span = DictationTelemetryStartSpan(
+    "dictation.stt",
+    options.parentSpan,
+    {
+      "stt.engine": "external",
+      "stt.model": config.STT_MODEL,
+    },
+  );
   const start = Date.now();
   try {
     const url = `${config.STT_API_URL.replace(/\/+$/, "")}/v1/audio/transcriptions`;
@@ -1005,7 +1103,7 @@ export async function DictationTranscribeAudio(
         headers: {
           Authorization: `Bearer ${config.STT_API_KEY}`,
         },
-        timeout: 120000,
+        timeout: config.STT_API_TIMEOUT_MS,
         maxBodyLength: maxBytes + 64 * 1024, // multipart boundary/header headroom
         maxContentLength: 10 * 1024 * 1024,
       });
@@ -1058,10 +1156,15 @@ export async function DictationPolishTranscript(
   transcript: string,
   language: string | null,
   targetLanguage: string | null = null,
+  parentSpan?: Span,
 ): Promise<{ polishedText: string; polished: boolean }> {
   if (!config.LLM_API_KEY) {
     return { polishedText: transcript, polished: false };
   }
+  const span = DictationTelemetryStartSpan("dictation.polish", parentSpan, {
+    "dictation.transcript_chars": transcript.length,
+    "dictation.target_language": targetLanguage !== null,
+  });
   try {
     const content = await callLLMWithRetry(
       POLISH_SYSTEM_PROMPT,
@@ -1070,15 +1173,20 @@ export async function DictationPolishTranscript(
     );
     const parsed = ParsePolishedText(content);
     if (parsed) {
+      span.setAttribute("dictation.polished", true);
       return { polishedText: parsed, polished: true };
     }
+    span.setAttribute("dictation.polished", false);
     logger.warn("[Dictation] Unparseable polish response");
     return { polishedText: transcript, polished: false };
   } catch (error) {
+    span.fail(error);
     logger.warn(
       `[Dictation] Polish failed: ${(error as Error).message}`,
     );
     return { polishedText: transcript, polished: false };
+  } finally {
+    span.end();
   }
 }
 
@@ -1099,6 +1207,15 @@ export async function DictationLlmComplete(
 /** Whether an LLM is configured (translation, polish, summaries, actions). */
 export function DictationIsLlmConfigured(): boolean {
   return !!config?.LLM_API_KEY;
+}
+
+export function DictationLlmRetryDelayMs(
+  attempt: number,
+  random: () => number = Math.random,
+): number {
+  const base = Math.pow(2, attempt) * 1000;
+  const jitter = 0.5 + 0.5 * Math.min(1, Math.max(0, random()));
+  return Math.round(base * jitter);
 }
 
 async function callLLMWithRetry(
@@ -1145,7 +1262,7 @@ async function callLLMWithRetry(
         throw error;
       }
       if (attempt < maxRetries - 1) {
-        const delay = Math.pow(2, attempt) * 1000;
+        const delay = DictationLlmRetryDelayMs(attempt);
         logger.warn(
           `[Dictation] LLM API attempt ${attempt + 1} failed (status=${status}), retrying in ${delay}ms: ${lastError.message}`,
         );

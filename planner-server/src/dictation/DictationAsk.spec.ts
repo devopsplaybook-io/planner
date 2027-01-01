@@ -223,13 +223,11 @@ describe("DictationAskQuestion", () => {
     mockRecentDictations.mockResolvedValue([
       {
         dateCreated: yesterday.toISOString(),
-        rawTranscript: "First line of yesterday",
-        polishedText: null,
+        preview: "First line of yesterday",
       },
       {
         dateCreated: older.toISOString(),
-        rawTranscript: "Too old",
-        polishedText: null,
+        preview: "Too old",
       },
     ]);
     const answer = await DictationAskQuestion(
@@ -346,6 +344,18 @@ describe("DictationAskQuestion", () => {
     };
     expect(facts.question.length).toBeLessThanOrEqual(
       DICTATION_ASK_QUESTION_MAX_LENGTH,
+    );
+  });
+
+  it("should let an admin see due tasks of other users", async () => {
+    const admin = {
+      ...userSession,
+      userId: "admin-1",
+      role: "admin",
+    } as UserSession;
+    await DictationAskQuestion(makeConfig(), admin, "What is due today?");
+    expect(mockTasks).toHaveBeenCalledWith(
+      expect.objectContaining({ visibleTo: undefined }),
     );
   });
 });

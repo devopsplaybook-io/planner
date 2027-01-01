@@ -52,9 +52,10 @@ import {
   validateLabelList,
 } from "../tasks/TasksRoutes";
 import {
-  DictationActionDataInsert,
+  DictationActionDataFinalize,
   DictationActionDataListByRequest,
   DictationActionDataMarkUndone,
+  DictationActionDataReserve,
   DictationAppliedActionRecord,
 } from "./DictationActionData";
 
@@ -642,6 +643,66 @@ function boundedError(error: unknown): string {
   return message.slice(0, 500);
 }
 
+const CONCURRENT_ACTION_WAIT_MS = 2000;
+const CONCURRENT_ACTION_POLL_MS = 25;
+
+function replayResult(row: DictationAppliedActionRecord): DictationActionApplyResult {
+  if (row.status === "pending") {
+    return {
+      index: row.actionIndex,
+      type: row.type,
+      status: "skipped",
+      error: "This action is already being applied",
+    };
+  }
+  return {
+    index: row.actionIndex,
+    type: row.type,
+    status: row.status,
+    targetId: row.targetId || undefined,
+    error: row.error || undefined,
+  };
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * A concurrent request with the same requestId reserved this action first.
+ * Wait a short bounded time for its final row, then report its outcome; if it
+ * is still pending, report the action as skipped instead of applying twice.
+ */
+async function resolveConcurrentAction(
+  jobId: string,
+  requestId: string,
+  actionIndex: number,
+  type: string,
+): Promise<DictationActionApplyResult> {
+  const deadline = Date.now() + CONCURRENT_ACTION_WAIT_MS;
+  for (;;) {
+    let row: DictationAppliedActionRecord | undefined;
+    try {
+      const rows = await DictationActionDataListByRequest(jobId, requestId);
+      row = rows.find((candidate) => candidate.actionIndex === actionIndex);
+    } catch {
+      row = undefined;
+    }
+    if (row && row.status !== "pending") {
+      return replayResult(row);
+    }
+    if (Date.now() >= deadline) {
+      return {
+        index: actionIndex,
+        type,
+        status: "skipped",
+        error: "This action is already being applied",
+      };
+    }
+    await sleepMs(CONCURRENT_ACTION_POLL_MS);
+  }
+}
+
 /**
  * Applies the selected proposals of a job, in index order. Every action is
  * independent: a failure is reported for that action only and never rolls
@@ -666,13 +727,7 @@ export async function ApplyDictationActions(
     return {
       requestId: boundedRequestId,
       alreadyApplied: true,
-      results: existing.map((row) => ({
-        index: row.actionIndex,
-        type: row.type,
-        status: row.status,
-        targetId: row.targetId || undefined,
-        error: row.error || undefined,
-      })),
+      results: existing.map(replayResult),
     };
   }
 
@@ -694,19 +749,70 @@ export async function ApplyDictationActions(
     context,
   );
 
+  const userId = userSession.userId as string;
   const results: DictationActionApplyResult[] = [];
   for (const [position, entry] of merged.entries()) {
     const preview = previews[position];
     const type = entry.action.type;
+    let reserved = false;
     try {
-      const outcome = await applyOne(
-        preview,
-        userSession.userId as string,
-        userSession,
-      );
-      await DictationActionDataInsert({
+      reserved = await DictationActionDataReserve({
         jobId: record.id,
-        userId: userSession.userId as string,
+        userId,
+        requestId: boundedRequestId,
+        actionIndex: entry.index,
+        type,
+      });
+    } catch (error) {
+      results.push({
+        index: entry.index,
+        type,
+        status: "failed",
+        error: boundedError(error),
+      });
+      continue;
+    }
+    if (!reserved) {
+      results.push(
+        await resolveConcurrentAction(
+          record.id,
+          boundedRequestId,
+          entry.index,
+          type,
+        ),
+      );
+      continue;
+    }
+    let outcome: ActionOutcome;
+    try {
+      outcome = await applyOne(preview, userId, userSession);
+    } catch (error) {
+      const message = boundedError(error);
+      try {
+        await DictationActionDataFinalize({
+          jobId: record.id,
+          userId,
+          requestId: boundedRequestId,
+          actionIndex: entry.index,
+          type,
+          status: "failed",
+          error: message,
+        });
+      } catch {
+        // A finalize failure must never turn an action failure into a 500
+      }
+      results.push({
+        index: entry.index,
+        type,
+        status: "failed",
+        error: message,
+      });
+      continue;
+    }
+    try {
+      await DictationActionDataFinalize({
+        jobId: record.id,
+        userId,
         requestId: boundedRequestId,
         actionIndex: entry.index,
         type,
@@ -715,30 +821,21 @@ export async function ApplyDictationActions(
         targetType: outcome.targetType ?? null,
         beforeJson: outcome.before ? JSON.stringify(outcome.before) : null,
       });
-      results.push({
-        index: entry.index,
-        type,
-        status: "applied",
-        targetId: outcome.targetId,
-      });
     } catch (error) {
-      const message = boundedError(error);
-      await DictationActionDataInsert({
-        jobId: record.id,
-        userId: userSession.userId as string,
-        requestId: boundedRequestId,
-        actionIndex: entry.index,
-        type,
-        status: "failed",
-        error: message,
-      });
       results.push({
         index: entry.index,
         type,
-        status: "failed",
-        error: message,
+        status: "skipped",
+        error: boundedError(error),
       });
+      continue;
     }
+    results.push({
+      index: entry.index,
+      type,
+      status: "applied",
+      targetId: outcome.targetId,
+    });
   }
   return { requestId: boundedRequestId, alreadyApplied: false, results };
 }

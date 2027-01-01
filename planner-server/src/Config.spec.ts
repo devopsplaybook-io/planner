@@ -48,6 +48,7 @@ describe("Config", () => {
       expect(config.STT_API_URL).toBe("");
       expect(config.STT_API_KEY).toBe("");
       expect(config.STT_MODEL).toBe("whisper-large-v3-turbo");
+      expect(config.STT_API_TIMEOUT_MS).toBe(120000);
       expect(config.STT_EMBEDDED_MODEL).toBe("ggml-base");
       expect(config.STT_EMBEDDED_BIN_PATH).toBe("");
       expect(config.STT_EMBEDDED_THREADS).toBe(0);
@@ -65,7 +66,10 @@ describe("Config", () => {
       expect(config.DICTATION_ESTIMATED_RTF).toBe(0);
       expect(config.DICTATION_MAX_DURATION_SECONDS).toBe(120);
       expect(config.DICTATION_MAX_UPLOAD_MB).toBe(10);
+      expect(config.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(30);
+      expect(config.DICTATION_IMPORT_MAX_DURATION_SECONDS).toBe(7200);
       expect(config.RATE_LIMIT_DICTATION_MAX).toBe(30);
+      expect(config.RATE_LIMIT_DICTATION_JOB_MAX).toBe(3000);
       expect(config.DICTATION_HOTWORDS_MAX).toBe(50);
       expect(config.DICTATION_VOCABULARY_MAX).toBe(200);
       expect(config.DICTATION_CONFIDENCE_THRESHOLD).toBe(0.6);
@@ -460,6 +464,119 @@ describe("Config", () => {
         LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: 999999,
       });
       expect(high.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(10000);
+    });
+
+    it("should read and clamp the STT API timeout and dictation job poll limit", async () => {
+      process.env.DEV_MODE = "true";
+      const config = await writeConfig({
+        JWT_KEY: "k",
+        STT_API_TIMEOUT_MS: 45000,
+        RATE_LIMIT_DICTATION_JOB_MAX: 500,
+      });
+      expect(config.STT_API_TIMEOUT_MS).toBe(45000);
+      expect(config.RATE_LIMIT_DICTATION_JOB_MAX).toBe(500);
+
+      const low = await writeConfig({
+        JWT_KEY: "k",
+        STT_API_TIMEOUT_MS: 50,
+        RATE_LIMIT_DICTATION_JOB_MAX: 0,
+      });
+      expect(low.STT_API_TIMEOUT_MS).toBe(1000);
+      expect(low.RATE_LIMIT_DICTATION_JOB_MAX).toBe(1);
+
+      const high = await writeConfig({
+        JWT_KEY: "k",
+        STT_API_TIMEOUT_MS: 99999999,
+        RATE_LIMIT_DICTATION_JOB_MAX: 99999999,
+      });
+      expect(high.STT_API_TIMEOUT_MS).toBe(900000);
+      expect(high.RATE_LIMIT_DICTATION_JOB_MAX).toBe(100000);
+    });
+
+    it("should let env variables override the STT API timeout and dictation job poll limit", async () => {
+      process.env.DEV_MODE = "true";
+      process.env.STT_API_TIMEOUT_MS = "20000";
+      process.env.RATE_LIMIT_DICTATION_JOB_MAX = "42";
+      try {
+        const config = await writeConfig({
+          JWT_KEY: "k",
+          STT_API_TIMEOUT_MS: 45000,
+          RATE_LIMIT_DICTATION_JOB_MAX: 500,
+        });
+        expect(config.STT_API_TIMEOUT_MS).toBe(20000);
+        expect(config.RATE_LIMIT_DICTATION_JOB_MAX).toBe(42);
+
+        process.env.STT_API_TIMEOUT_MS = "1";
+        process.env.RATE_LIMIT_DICTATION_JOB_MAX = "0";
+        const clamped = await writeConfig({ JWT_KEY: "k" });
+        expect(clamped.STT_API_TIMEOUT_MS).toBe(1000);
+        expect(clamped.RATE_LIMIT_DICTATION_JOB_MAX).toBe(1);
+      } finally {
+        delete process.env.STT_API_TIMEOUT_MS;
+        delete process.env.RATE_LIMIT_DICTATION_JOB_MAX;
+      }
+    });
+
+    it("should clamp the import minimum duration between 0 and the max duration", async () => {
+      process.env.DEV_MODE = "true";
+      const disabled = await writeConfig({
+        JWT_KEY: "k",
+        DICTATION_IMPORT_MIN_DURATION_SECONDS: 0,
+      });
+      expect(disabled.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(0);
+
+      const negative = await writeConfig({
+        JWT_KEY: "k",
+        DICTATION_IMPORT_MIN_DURATION_SECONDS: -5,
+      });
+      expect(negative.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(0);
+
+      const capped = await writeConfig({
+        JWT_KEY: "k",
+        DICTATION_IMPORT_MAX_DURATION_SECONDS: 120,
+        DICTATION_IMPORT_MIN_DURATION_SECONDS: 500,
+      });
+      expect(capped.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(120);
+
+      const invalid = await writeConfig({
+        JWT_KEY: "k",
+        DICTATION_IMPORT_MIN_DURATION_SECONDS: "not-a-number",
+      });
+      expect(invalid.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(30);
+
+      process.env.DICTATION_IMPORT_MIN_DURATION_SECONDS = "0";
+      try {
+        const viaEnv = await writeConfig({
+          JWT_KEY: "k",
+          DICTATION_IMPORT_MIN_DURATION_SECONDS: 45,
+        });
+        expect(viaEnv.DICTATION_IMPORT_MIN_DURATION_SECONDS).toBe(0);
+      } finally {
+        delete process.env.DICTATION_IMPORT_MIN_DURATION_SECONDS;
+      }
+    });
+
+    it("should warn when the dictation job poll limit changes on reload", async () => {
+      process.env.DEV_MODE = "true";
+      const config = await writeConfig({
+        JWT_KEY: "k",
+        RATE_LIMIT_DICTATION_JOB_MAX: 500,
+      });
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await fs.writeJson(process.env.CONFIG_FILE, {
+          JWT_KEY: "k",
+          RATE_LIMIT_DICTATION_JOB_MAX: 900,
+        });
+        await config.reload();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "RATE_LIMIT_DICTATION_JOB_MAX changed but is only applied at startup",
+          ),
+        );
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it("should keep the previous configuration when a reload is invalid", async () => {

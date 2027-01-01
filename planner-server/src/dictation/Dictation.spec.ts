@@ -110,17 +110,30 @@ jest.mock("./DictationData", () => {
           .sort((a, b) => (a.dateCreated < b.dateCreated ? 1 : -1))
           .slice(0, limit),
     ),
-    DictationDataDeleteExpired: jest.fn(async (at?: string) => {
-      const threshold = at ?? now();
-      let removed = 0;
-      for (const [id, job] of jobs) {
-        if (job.expiresAt < threshold) {
-          jobs.delete(id);
-          removed++;
+    DictationDataDeleteExpired: jest.fn(
+      async (
+        at?: string,
+        opts?: { keepAudioCreatedAfter?: string },
+      ) => {
+        const threshold = at ?? now();
+        let removed = 0;
+        for (const [id, job] of jobs) {
+          if (job.expiresAt < threshold) {
+            const keepAudio =
+              opts?.keepAudioCreatedAfter !== undefined &&
+              job.audioPath !== null &&
+              job.audioPath !== undefined &&
+              job.audioRetained === true &&
+              job.dateCreated > opts.keepAudioCreatedAfter;
+            if (!keepAudio) {
+              jobs.delete(id);
+              removed++;
+            }
+          }
         }
-      }
-      return removed;
-    }),
+        return removed;
+      },
+    ),
     DictationDataMarkInterruptedBeforeStt: jest.fn(
       async (message: string, at?: string) => {
         let updated = 0;
@@ -144,7 +157,15 @@ jest.mock("./DictationData", () => {
       ),
     ),
     DictationDataListKeptAudio: jest.fn(async () =>
-      [...jobs.values()].filter((job) => job.audioPath),
+      [...jobs.values()]
+        .filter(
+          (job) =>
+            job.audioPath &&
+            job.audioRetained === true &&
+            job.status !== "processing" &&
+            job.status !== "queued",
+        )
+        .sort((a, b) => (a.dateCreated < b.dateCreated ? -1 : 1)),
     ),
     DictationDataListResumableMeeting: jest.fn(async () =>
       [...jobs.values()].filter(
@@ -191,6 +212,8 @@ import {
   DictationGetJob,
   DictationGetRecentJobs,
   DictationInit,
+  DictationLlmComplete,
+  DictationLlmRetryDelayMs,
   DictationPolishTranscript,
   DictationResumeJob,
   DictationStartJob,
@@ -198,6 +221,7 @@ import {
   DictationTranscribeAudio,
   DictationWaitForJob,
 } from "./Dictation";
+import { DictationTelemetryInit } from "./DictationTelemetry";
 import {
   SttNoSpeechError,
   SttWhisperCppTranscribe,
@@ -1321,4 +1345,312 @@ describe("Dictation pipeline", () => {
       expect(body.messages[1].content).not.toContain("Translate the polished");
     });
   });
+
+  describe("retention, telemetry, retries and long-poll cancellation", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it("deletes settled retained audio when the keep cap is disabled but never in-flight or non-retained audio", async () => {
+      const cfg = externalConfig();
+      cfg.DICTATION_AUDIO_KEEP_MAX_MB = 0;
+      await DictationInit(cfg);
+      const now = Date.parse("2027-01-01T12:00:00.000Z");
+      const created = new Date(now - 60 * 60 * 1000).toISOString();
+      const expiresAt = new Date(now + 60 * 60 * 1000).toISOString();
+      const base = {
+        userId: "user-sweep",
+        source: "dictation",
+        jobKind: "meeting",
+        dateCreated: created,
+        dateUpdated: created,
+        expiresAt,
+        audioRetained: true,
+      };
+      await mockData.DictationDataCreate({
+        ...base,
+        id: "sweep-processing",
+        status: "processing",
+        audioPath: "/tmp/dictation/processing.audio",
+      });
+      await mockData.DictationDataCreate({
+        ...base,
+        id: "sweep-queued",
+        status: "queued",
+        audioPath: "/tmp/dictation/queued.audio",
+      });
+      await mockData.DictationDataCreate({
+        ...base,
+        id: "sweep-plain",
+        status: "done",
+        audioRetained: false,
+        audioPath: "/tmp/dictation/plain.audio",
+      });
+      await mockData.DictationDataCreate({
+        ...base,
+        id: "sweep-kept",
+        status: "done",
+        audioPath: "/tmp/dictation/kept.audio",
+      });
+      (fs as any).stat.mockResolvedValue({ size: 1024 });
+
+      await DictationSweepExpiredJobs(now);
+
+      expect(mockRemove).toHaveBeenCalledWith("/tmp/dictation/kept.audio");
+      expect(mockRemove).not.toHaveBeenCalledWith(
+        "/tmp/dictation/processing.audio",
+      );
+      expect(mockRemove).not.toHaveBeenCalledWith("/tmp/dictation/queued.audio");
+      expect(mockRemove).not.toHaveBeenCalledWith("/tmp/dictation/plain.audio");
+      expect(mockData.DictationDataSetAudioState).toHaveBeenCalledWith(
+        "sweep-kept",
+        {
+          audioPath: null,
+          audioDeletedAt: new Date(now).toISOString(),
+        },
+      );
+      for (const id of ["sweep-processing", "sweep-queued", "sweep-plain"]) {
+        expect(mockData.DictationDataSetAudioState).not.toHaveBeenCalledWith(
+          id,
+          expect.anything(),
+        );
+      }
+    });
+
+    it("keeps meeting audio past the job expiry until the audio retention window and defers row deletion", async () => {
+      const cfg = externalConfig();
+      cfg.DICTATION_AUDIO_RETENTION_DAYS = 30;
+      cfg.DICTATION_AUDIO_KEEP_MAX_MB = 500;
+      await DictationInit(cfg);
+      const createdMs = Date.parse("2027-01-01T00:00:00.000Z");
+      const created = new Date(createdMs).toISOString();
+      await mockData.DictationDataCreate({
+        id: "meeting-kept",
+        userId: "user-meeting",
+        source: "import",
+        jobKind: "meeting",
+        status: "done",
+        audioPath: "/tmp/dictation/meeting.audio",
+        audioRetained: true,
+        dateCreated: created,
+        dateUpdated: created,
+        expiresAt: new Date(createdMs + 7 * DAY).toISOString(),
+      });
+      (fs as any).stat.mockResolvedValue({ size: 2048 });
+
+      const day8 = createdMs + 8 * DAY;
+      await DictationSweepExpiredJobs(day8);
+
+      expect(mockRemove).not.toHaveBeenCalledWith(
+        "/tmp/dictation/meeting.audio",
+      );
+      expect(mockData.DictationDataSetAudioState).not.toHaveBeenCalledWith(
+        "meeting-kept",
+        expect.anything(),
+      );
+      expect(mockData.DictationDataDeleteExpired).toHaveBeenLastCalledWith(
+        new Date(day8).toISOString(),
+        { keepAudioCreatedAfter: new Date(day8 - 30 * DAY).toISOString() },
+      );
+      expect(mockData.__jobs.has("meeting-kept")).toBe(true);
+
+      const day31 = createdMs + 31 * DAY;
+      await DictationSweepExpiredJobs(day31);
+
+      expect(mockRemove).toHaveBeenCalledWith("/tmp/dictation/meeting.audio");
+      expect(mockData.DictationDataSetAudioState).toHaveBeenCalledWith(
+        "meeting-kept",
+        {
+          audioPath: null,
+          audioDeletedAt: new Date(day31).toISOString(),
+        },
+      );
+      expect(mockData.DictationDataDeleteExpired).toHaveBeenLastCalledWith(
+        new Date(day31).toISOString(),
+        { keepAudioCreatedAfter: new Date(day31 - 30 * DAY).toISOString() },
+      );
+      expect(mockData.__jobs.has("meeting-kept")).toBe(false);
+    });
+
+    it("emits the polish span once and links all child spans to the job root", async () => {
+      const created: {
+        name: string;
+        parent: unknown;
+        span: {
+          setAttribute: jest.Mock;
+          setStatus: jest.Mock;
+          recordException: jest.Mock;
+          end: jest.Mock;
+        };
+      }[] = [];
+      const tracer = {
+        startSpan: jest.fn((name: string, parent?: unknown) => {
+          const span = {
+            setAttribute: jest.fn(),
+            setStatus: jest.fn(),
+            recordException: jest.fn(),
+            end: jest.fn(),
+          };
+          created.push({ name, parent, span });
+          return span;
+        }),
+      };
+      const meter = {
+        createCounter: jest.fn(() => ({ add: jest.fn() })),
+        createHistogram: jest.fn(() => ({ record: jest.fn() })),
+      };
+      DictationTelemetryInit(tracer as never, meter as never);
+      mockAxios.post
+        .mockResolvedValueOnce(sttResponse("hello") as never)
+        .mockResolvedValueOnce(llmResponse('{"text": "Hello."}') as never)
+        .mockResolvedValueOnce(llmResponse('{"actions": []}') as never);
+
+      const jobId = await DictationStartJob(
+        "user-trace",
+        "/tmp/dictation/trace.audio",
+        "audio/webm",
+        "en",
+      );
+      await flush();
+      await flush();
+
+      expect(await DictationGetJob("user-trace", jobId)).toMatchObject({
+        status: "done",
+        result: { polishedText: "Hello.", polished: true },
+      });
+      const rootCall = created.find((call) => call.name === "dictation.job");
+      expect(rootCall).toBeDefined();
+      const rootSpan = rootCall!.span;
+      const polishCalls = created.filter(
+        (call) => call.name === "dictation.polish",
+      );
+      expect(polishCalls).toHaveLength(1);
+      expect(polishCalls[0].parent).toBe(rootSpan);
+      expect(polishCalls[0].span.setAttribute.mock.calls).toEqual(
+        expect.arrayContaining([
+          ["dictation.transcript_chars", 5],
+          ["dictation.target_language", false],
+          ["dictation.polished", true],
+        ]),
+      );
+      for (const name of [
+        "dictation.queue",
+        "dictation.stt",
+        "dictation.polish",
+        "dictation.actions",
+      ]) {
+        const call = created.find((entry) => entry.name === name);
+        expect(call).toBeDefined();
+        expect(call!.parent).toBe(rootSpan);
+      }
+    });
+
+    it("aborts an in-progress long-poll promptly and removes the abort listener", async () => {
+      const stt = deferred();
+      queueStt(stt);
+      const jobId = await DictationStartJob(
+        "user-abort",
+        "/tmp/dictation/abort.audio",
+        "audio/webm",
+        null,
+      );
+      const initial = await DictationGetJob("user-abort", jobId);
+      const controller = new AbortController();
+      const addSpy = jest.spyOn(controller.signal, "addEventListener");
+      const removeSpy = jest.spyOn(controller.signal, "removeEventListener");
+
+      const waiting = DictationWaitForJob(
+        "user-abort",
+        jobId,
+        initial!.revision,
+        10000,
+        controller.signal,
+      );
+      await flush();
+      expect(addSpy).toHaveBeenCalledWith(
+        "abort",
+        expect.any(Function),
+        { once: true },
+      );
+      const listener = addSpy.mock.calls[0][1];
+
+      const started = Date.now();
+      controller.abort();
+      await expect(waiting).resolves.toBeNull();
+      expect(Date.now() - started).toBeLessThan(250);
+      expect(removeSpy).toHaveBeenCalledWith("abort", listener);
+
+      const alreadyAborted = new AbortController();
+      alreadyAborted.abort();
+      const addAfterAbort = jest.spyOn(alreadyAborted.signal, "addEventListener");
+      await expect(
+        DictationWaitForJob(
+          "user-abort",
+          jobId,
+          initial!.revision,
+          5000,
+          alreadyAborted.signal,
+        ),
+      ).resolves.toBeNull();
+      expect(addAfterAbort).not.toHaveBeenCalled();
+
+      stt.resolve(sttResponse("hello"));
+      await flush();
+      await flush();
+    });
+
+    it("bounds the LLM retry delay jitter between half and one times the base", () => {
+      expect(DictationLlmRetryDelayMs(0, () => 0)).toBe(500);
+      expect(DictationLlmRetryDelayMs(0, () => 0.5)).toBe(750);
+      expect(DictationLlmRetryDelayMs(0, () => 1)).toBe(1000);
+      expect(DictationLlmRetryDelayMs(2, () => 0)).toBe(2000);
+      expect(DictationLlmRetryDelayMs(2, () => 1)).toBe(4000);
+      expect(DictationLlmRetryDelayMs(1, () => -1)).toBe(1000);
+      expect(DictationLlmRetryDelayMs(1, () => 2)).toBe(2000);
+    });
+
+    it("applies the jittered delay when retrying an LLM call", async () => {
+      const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0);
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      mockAxios.post
+        .mockRejectedValueOnce(
+          Object.assign(new Error("upstream"), {
+            response: { status: 503 },
+          }) as never,
+        )
+        .mockResolvedValueOnce(llmResponse('{"text":"ok"}') as never);
+      try {
+        jest.useFakeTimers();
+        const pending = DictationLlmComplete("sys", "prompt", 100);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockAxios.post).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(499);
+        expect(mockAxios.post).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(1);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        await expect(pending).resolves.toBe('{"text":"ok"}');
+      } finally {
+        jest.useRealTimers();
+        randomSpy.mockRestore();
+        warnSpy.mockRestore();
+      }
+    });
+
+    it("uses the configured STT API timeout for external requests", async () => {
+      const cfg = externalConfig();
+      cfg.STT_API_TIMEOUT_MS = 45000;
+      await DictationInit(cfg);
+      mockAxios.post.mockResolvedValueOnce(sttResponse("hello") as never);
+
+      await DictationTranscribeAudio(
+        "/tmp/dictation/timeout.audio",
+        "audio/webm",
+        "en",
+      );
+
+      expect(mockAxios.post.mock.calls[0][2]).toMatchObject({
+        timeout: 45000,
+      });
+    });
+  });
+
 });

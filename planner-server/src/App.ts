@@ -242,6 +242,8 @@ Promise.resolve()
           importMaxMb: config.DICTATION_IMPORT_MAX_MB,
           importMaxDurationSeconds:
             config.DICTATION_IMPORT_MAX_DURATION_SECONDS,
+          importMinDurationSeconds:
+            config.DICTATION_IMPORT_MIN_DURATION_SECONDS,
           segmentSeconds: config.DICTATION_IMPORT_SEGMENT_SECONDS,
           inboxTtlHours: config.DICTATION_INBOX_TTL_HOURS,
           meetingTtlDays: config.DICTATION_MEETING_TTL_DAYS,

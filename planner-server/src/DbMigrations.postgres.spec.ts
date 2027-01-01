@@ -100,9 +100,19 @@ describePostgres("RunMigrations (PostgreSQL)", () => {
   afterAll(async () => {
     await DbUtilsClose();
     if (adminClient) {
-      await adminClient.query(
-        `DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`,
-      );
+      // Let the pool's closed sockets drain before dropping: a forced drop of
+      // still-registered sockets emits an unhandled pool 'error' event.
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const active = await adminClient.query(
+          "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1",
+          [databaseName],
+        );
+        if (active.rows[0].count === 0) {
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await adminClient.query(`DROP DATABASE IF EXISTS "${databaseName}"`);
       await adminClient.end();
     }
   });
