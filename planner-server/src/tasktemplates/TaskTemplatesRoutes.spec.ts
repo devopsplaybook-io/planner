@@ -26,6 +26,7 @@ import { ProjectsDataGet } from "../projects/ProjectsData";
 import { Task } from "../model/Task";
 import { TaskTemplate } from "../model/TaskTemplate";
 import { Project, ProjectUserAccess } from "../model/Project";
+import { MAX_COMMENT_LENGTH } from "../utils/Validation";
 
 jest.mock("fs-extra");
 
@@ -907,7 +908,7 @@ describe("TaskTemplatesRoutes comments", () => {
     expect(noBodyPut.statusCode).toBe(400);
     for (const payload of [
       { text: "" },
-      { text: "a".repeat(10001) },
+      { text: "a".repeat(MAX_COMMENT_LENGTH + 1) },
       { text: 42 },
     ]) {
       const post = await app.inject({
@@ -925,6 +926,45 @@ describe("TaskTemplatesRoutes comments", () => {
     }
     expect(addTemplateComment).not.toHaveBeenCalled();
     expect(updateTemplateComment).not.toHaveBeenCalled();
+  });
+
+  it("should accept template comments at MAX_COMMENT_LENGTH on add and edit and reject one over it", async () => {
+    const template = makeTemplate(commentProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(commentProject);
+    (getTemplateComment as jest.Mock).mockResolvedValue({
+      id: "c1",
+      userId: "user-1",
+      text: "mine",
+      dateCreated: "2026-10-01T00:00:00.000Z",
+    });
+    const atLimit = "a".repeat(MAX_COMMENT_LENGTH);
+    const post = await app.inject({
+      method: "POST",
+      url: `/${template.id}/comments`,
+      payload: { text: atLimit },
+    });
+    expect(post.statusCode).toBe(201);
+    const put = await app.inject({
+      method: "PUT",
+      url: `/${template.id}/comments/c1`,
+      payload: { text: atLimit },
+    });
+    expect(put.statusCode).toBe(200);
+    for (const method of ["POST", "PUT"] as const) {
+      const res = await app.inject({
+        method,
+        url:
+          method === "POST"
+            ? `/${template.id}/comments`
+            : `/${template.id}/comments/c1`,
+        payload: { text: "a".repeat(MAX_COMMENT_LENGTH + 1) },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe(
+        `Invalid: text (must be at most ${MAX_COMMENT_LENGTH} characters)`,
+      );
+    }
   });
 
   it("should reject editing someone else's comment (non-admin)", async () => {

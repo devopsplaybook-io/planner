@@ -13,7 +13,7 @@ export const MAX_IN_FILTER_ITEMS = 200;
 export const MAX_LABEL_FILTER_ITEMS = 50;
 
 /** Longest accepted comment text. */
-export const MAX_COMMENT_LENGTH = 10000;
+export const MAX_COMMENT_LENGTH = 50000;
 
 /**
  * Validates the optional limit query param. Returns the default page size
