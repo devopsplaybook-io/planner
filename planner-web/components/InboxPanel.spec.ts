@@ -31,7 +31,9 @@ function makeInboxStore() {
     loadingMore: false,
     error: "",
     badge: { unread: 0, processing: 0 },
+    filter: { status: null as string | null, source: null, includeArchived: false },
     fetchPage: vi.fn(async () => undefined),
+    refreshSilent: vi.fn(async () => undefined),
     loadMore: vi.fn(async () => undefined),
     setFilter: vi.fn(async () => undefined),
     markSeen: vi.fn(),
@@ -149,6 +151,76 @@ describe("InboxPanel", () => {
 
     expect(wrapper.emitted("close")).toBeTruthy();
     expect(navigateTo).toHaveBeenCalledWith("/tasks?taskId=task-9");
+    wrapper.unmount();
+  });
+
+  it("derives the active filter tab from the store filter", async () => {
+    inboxStore.filter = {
+      status: "done",
+      source: null,
+      includeArchived: false,
+    };
+    const wrapper = mountPanel();
+    await flushPromises();
+
+    const ready = findButton(wrapper, "Ready");
+    expect(ready?.attributes("aria-selected")).toBe("true");
+    expect(ready?.classes()).toContain("active");
+    wrapper.unmount();
+  });
+
+  it("silently refreshes while a recording is processing", async () => {
+    const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, "hidden");
+    let intervalCallback: (() => void) | null = null;
+    const setIntervalSpy = vi
+      .spyOn(globalThis, "setInterval")
+      .mockImplementation((fn: TimerHandler) => {
+        intervalCallback = fn as () => void;
+        return 42 as unknown as ReturnType<typeof setInterval>;
+      });
+    inboxStore.items = [
+      {
+        id: "job-1",
+        status: "processing",
+        source: "dictation",
+        archivedAt: null,
+        preview: "Working",
+      },
+    ];
+    const wrapper = mountPanel();
+    await flushPromises();
+    expect(intervalCallback).toBeTypeOf("function");
+
+    intervalCallback!();
+    await flushPromises();
+    expect(inboxStore.refreshSilent).toHaveBeenCalledTimes(1);
+    expect(inboxStore.fetchPage).toHaveBeenCalledTimes(1);
+
+    // Hidden tabs skip polling entirely
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    intervalCallback!();
+    await flushPromises();
+    expect(inboxStore.refreshSilent).toHaveBeenCalledTimes(1);
+
+    // Becoming visible again catches up with a silent refresh
+    if (hiddenDescriptor) {
+      Object.defineProperty(document, "hidden", hiddenDescriptor);
+    } else {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+    await flushPromises();
+    expect(inboxStore.refreshSilent).toHaveBeenCalledTimes(2);
+
+    if (hiddenDescriptor) {
+      Object.defineProperty(document, "hidden", hiddenDescriptor);
+    } else {
+      delete (document as { hidden?: boolean }).hidden;
+    }
+    setIntervalSpy.mockRestore();
     wrapper.unmount();
   });
 });

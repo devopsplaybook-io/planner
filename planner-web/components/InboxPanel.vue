@@ -96,10 +96,20 @@ const FILTERS = [
 ];
 
 const filters = FILTERS;
-const filterId = ref("all");
 const convertItem = ref(null);
 let timer = null;
 let polling = false;
+
+// The store filter is the single source of truth: the active tab is derived
+// from it so a filter change elsewhere cannot leave the UI out of sync.
+const filterId = computed(() => {
+  const active = FILTERS.find(
+    (option) =>
+      option.status === inboxStore.filter.status &&
+      option.includeArchived === inboxStore.filter.includeArchived,
+  );
+  return active ? active.id : "all";
+});
 
 const activeFilter = computed(
   () => FILTERS.find((option) => option.id === filterId.value) || FILTERS[0],
@@ -141,7 +151,6 @@ async function selectFilter(option) {
   if (filterId.value === option.id) {
     return;
   }
-  filterId.value = option.id;
   await inboxStore.setFilter({
     status: option.status,
     source: null,
@@ -178,10 +187,18 @@ async function pollProcessing() {
   }
   polling = true;
   try {
-    await inboxStore.fetchPage(true);
+    // Silent refresh merges progress in place: no list reset, no scroll jump
+    await inboxStore.refreshSilent();
     await inboxStore.fetchBadge();
   } finally {
     polling = false;
+  }
+}
+
+function onVisibilityChange() {
+  // Catch up as soon as the tab becomes visible again while work is running
+  if (!document.hidden) {
+    pollProcessing();
   }
 }
 
@@ -191,6 +208,7 @@ onMounted(async () => {
   inboxStore.markSeen();
   await inboxStore.fetchBadge();
   timer = setInterval(pollProcessing, 5000);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 });
 
 onUnmounted(() => {
@@ -198,6 +216,7 @@ onUnmounted(() => {
     clearInterval(timer);
     timer = null;
   }
+  document.removeEventListener("visibilitychange", onVisibilityChange);
   convertItem.value = null;
 });
 </script>

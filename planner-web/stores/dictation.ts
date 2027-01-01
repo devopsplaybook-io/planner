@@ -528,7 +528,7 @@ export const useDictationStore = defineStore("dictation", {
       options: { wait?: boolean; since?: number } = {},
     ): Promise<{ job?: DictationJobView; notFound?: boolean }> {
       try {
-        const res = await api.get(`/dictation/${jobId}`, {
+        const res = await api.get(`/dictation/${encodeURIComponent(jobId)}`, {
           params: options.wait
             ? { wait: 1, since: options.since ?? 0 }
             : undefined,
@@ -594,7 +594,9 @@ export const useDictationStore = defineStore("dictation", {
       this.previewLoading = true;
       this.previewError = "";
       try {
-        const res = await api.post(`/dictation/${jobId}/actions/preview`);
+        const res = await api.post(
+          `/dictation/${encodeURIComponent(jobId)}/actions/preview`,
+        );
         this.previews = res.data?.actions || [];
         return {};
       } catch (err) {
@@ -619,7 +621,9 @@ export const useDictationStore = defineStore("dictation", {
       this.applyResults = [];
       this.previewError = "";
       try {
-        const res = await api.post(`/dictation/${jobId}/actions/apply`, {
+        const res = await api.post(
+          `/dictation/${encodeURIComponent(jobId)}/actions/apply`,
+          {
           requestId,
           selections,
         });
@@ -642,7 +646,9 @@ export const useDictationStore = defineStore("dictation", {
       requestId: string,
     ): Promise<{ outcome?: DictationUndoOutcome; error?: string }> {
       try {
-        const res = await api.post(`/dictation/${jobId}/actions/undo`, {
+        const res = await api.post(
+          `/dictation/${encodeURIComponent(jobId)}/actions/undo`,
+          {
           requestId,
         });
         await this.fetchAppliedActions(jobId);
@@ -659,7 +665,9 @@ export const useDictationStore = defineStore("dictation", {
     async fetchAppliedActions(jobId: string): Promise<void> {
       this.batchesLoading = true;
       try {
-        const res = await api.get(`/dictation/${jobId}/actions`);
+        const res = await api.get(
+          `/dictation/${encodeURIComponent(jobId)}/actions`,
+        );
         this.appliedBatches = res.data?.batches || [];
       } catch {
         // The batch list is an enhancement: keep the previous one

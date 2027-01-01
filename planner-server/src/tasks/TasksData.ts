@@ -272,6 +272,27 @@ export async function removeAssignee(
   ]);
 }
 
+/**
+ * Replaces the task assignees atomically: the clear and the inserts run in
+ * one transaction, so a failure cannot leave the task partially assigned.
+ */
+export async function replaceAssignees(
+  taskId: string,
+  userIds: string[],
+): Promise<void> {
+  await DbUtilsTransaction(async () => {
+    await DbUtilsExecSQL(SQL_QUERIES.DELETE_TASK_ASSIGNEES[DbUtilsGetType()], [
+      taskId,
+    ]);
+    for (const userId of userIds) {
+      await DbUtilsExecSQL(SQL_QUERIES.INSERT_ASSIGNEE[DbUtilsGetType()], [
+        taskId,
+        userId,
+      ]);
+    }
+  });
+}
+
 // ==================== COMMENTS ====================
 
 export async function addComment(

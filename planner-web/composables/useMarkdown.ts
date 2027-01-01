@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { injectTaskLinks, type LinkableTask } from "../utils/taskLinks";
 
 // Configure marked for safe, sane defaults
 marked.setOptions({
@@ -89,13 +90,23 @@ DOMPurify.addHook("uponSanitizeElement", (node, data) => {
 });
 
 // Every rendered markdown link opens in a new tab (T2): the hook runs
-// inside the sanitize pass, so target/rel also end up on kept anchors.
+// inside the sanitize pass, so target/rel also end up on kept anchors. Task
+// badges are internal app links: they stay in the same tab.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "A") {
+    if ((node as Element).classList?.contains("task-badge")) return;
     node.setAttribute("target", "_blank");
     node.setAttribute("rel", "noopener noreferrer");
   }
 });
+
+function sanitizeHtml(html: string): string {
+  return DOMPurify.sanitize(html, {
+    ALLOWED_TAGS,
+    ALLOWED_ATTR,
+    ALLOWED_URI_REGEXP,
+  });
+}
 
 /**
  * Render markdown text to sanitized HTML. Returns empty string for falsy input.
@@ -103,9 +114,19 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 export function renderMarkdown(text: string | null | undefined): string {
   if (!text) return "";
   const html = marked.parse(text) as string;
-  return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
-    ALLOWED_URI_REGEXP,
-  });
+  return sanitizeHtml(html);
+}
+
+/**
+ * Render markdown text with task ids linked to their task, then sanitize the
+ * result. The sanitizer runs after the DOM-based link injection so the output
+ * is sanitized HTML no matter what.
+ */
+export function renderMarkdownWithTaskLinks(
+  text: string | null | undefined,
+  tasks: readonly LinkableTask[] | null | undefined,
+): string {
+  const html = renderMarkdown(text);
+  if (!html || !tasks?.length) return html;
+  return sanitizeHtml(injectTaskLinks(html, tasks));
 }

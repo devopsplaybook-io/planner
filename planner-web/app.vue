@@ -55,6 +55,8 @@
 </template>
 
 <script setup>
+import { sanitizeAppPath } from "./utils/appLink";
+
 const route = useRoute();
 const router = useRouter();
 const dictationStore = useDictationStore();
@@ -77,13 +79,14 @@ function onServiceWorkerMessage(event) {
   if (!data || data.type !== "push") {
     return;
   }
+  const url = sanitizeAppPath(data.url) || undefined;
   pushToast({
     kind: "info",
     title: data.title || "Planner",
     message: data.body || "",
-    url: data.url || undefined,
+    url,
   });
-  if (data.kind === "dictation" || String(data.url || "").startsWith("/inbox")) {
+  if (data.kind === "dictation" || String(url || "").startsWith("/inbox")) {
     inboxStore.fetchBadge().catch(() => undefined);
   }
 }
@@ -355,7 +358,7 @@ main {
       20% 100%,
       20% 100%;
   }
-  200% {
+  25% {
     background-size:
       20% 10%,
       20% 100%,

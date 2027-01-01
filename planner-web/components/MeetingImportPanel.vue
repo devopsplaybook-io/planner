@@ -252,7 +252,7 @@ async function pollJob(jobId) {
   const token = ++pollToken;
   while (!stopped && token === pollToken) {
     try {
-      const res = await api.get(`/dictation/${jobId}`);
+      const res = await api.get(`/dictation/${encodeURIComponent(jobId)}`);
       job.value = res.data;
       if (job.value?.status !== "processing") {
         break;

@@ -2,7 +2,7 @@
   <section>
     <header class="section-header">
       <h2>Projects</h2>
-      <button @click="showCreateDialog = true">
+      <button @click="openCreateDialog">
         <i class="bi bi-plus-lg" /> Add Project
       </button>
     </header>
@@ -21,7 +21,7 @@
     <!-- Create Dialog -->
     <dialog
       ref="createDialogEl"
-      @close="showCreateDialog = false"
+      @close="closeCreateDialog"
     >
       <article>
         <header>
@@ -29,9 +29,19 @@
           <button
             class="close-btn"
             aria-label="Close"
-            @click="showCreateDialog = false"
+            @click="closeCreateDialog"
           />
         </header>
+        <div v-if="createError" class="dialog-error" role="alert">
+          <span>{{ createError }}</span>
+          <button
+            class="dialog-error-dismiss"
+            aria-label="Dismiss error"
+            @click="createError = ''"
+          >
+            ×
+          </button>
+        </div>
         <form @submit.prevent="createProject">
           <label>
             Name
@@ -60,7 +70,7 @@
             <button
               class="secondary"
               type="button"
-              @click="showCreateDialog = false"
+              @click="closeCreateDialog"
             >
               Cancel
             </button>
@@ -83,7 +93,18 @@ const showCreateDialog = ref(false);
 // Modal dialog wiring: backdrop, focus trap, Escape to close
 const createDialogEl = useModalDialog(() => showCreateDialog.value);
 const creating = ref(false);
+const createError = ref("");
 const newProject = ref({ name: "", description: "" });
+
+function openCreateDialog() {
+  createError.value = "";
+  showCreateDialog.value = true;
+}
+
+function closeCreateDialog() {
+  createError.value = "";
+  showCreateDialog.value = false;
+}
 
 // Tree order (parents before their sub-projects); orphaned projects render
 // at the root with a warning, archived projects stay at the end. The
@@ -133,10 +154,11 @@ async function createProject() {
       namePreview.value,
       newProject.value.description,
     );
-    showCreateDialog.value = false;
+    closeCreateDialog();
     newProject.value = { name: "", description: "" };
   } catch (e) {
-    alert(e.response?.data?.error || "Failed to create project");
+    createError.value =
+      e?.response?.data?.error || "Failed to create project";
   } finally {
     creating.value = false;
   }

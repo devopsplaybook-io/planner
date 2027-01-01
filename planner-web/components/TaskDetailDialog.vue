@@ -124,6 +124,8 @@
                 v-model="editForm.title"
                 type="text"
                 required
+                :aria-invalid="editTitleInvalid ? 'true' : undefined"
+                @input="editTitleInvalid = false"
               />
               <InlineDictationButton
                 :target="editTitleInput"
@@ -746,6 +748,7 @@ import { renderMarkdown } from "../composables/useMarkdown";
 import { formatRelativeTime } from "../utils/relativeTime";
 import { MACHINE_LABEL_PREFIXES } from "../utils/labels";
 import { buildCancelledTitle } from "../utils/title";
+import { validateTaskTitle } from "../utils/taskTitle";
 import {
   loadCommentDraft,
   clearCommentDraft,
@@ -808,6 +811,7 @@ const fileInput = ref(null);
 const newChecklistText = ref("");
 const savingChecklist = ref(false);
 const editing = ref(false);
+const editTitleInvalid = ref(false);
 const saving = ref(false);
 const savingStatus = ref(false);
 const cloning = ref(false);
@@ -1111,12 +1115,23 @@ function stopTaskPolling() {
   }
 }
 
+// Bumped on every taskId change: an async continuation started for a
+// previous task must not write state, clear loading or emit for the new one.
+let loadGeneration = 0;
+
+function isCurrentLoad(generation, taskId) {
+  return generation === loadGeneration && props.taskId === taskId;
+}
+
 async function pollTask() {
-  if (!props.taskId || loading.value || editing.value || submitting.value) {
+  const taskId = props.taskId;
+  if (!taskId || loading.value || editing.value || submitting.value) {
     return;
   }
+  const generation = loadGeneration;
   try {
-    await tasksStore.fetchById(props.taskId);
+    await tasksStore.fetchById(taskId);
+    if (!isCurrentLoad(generation, taskId)) return;
   } catch {
     // Transient polling errors are ignored; the next tick retries
   }
@@ -1125,6 +1140,7 @@ async function pollTask() {
 watch(
   () => props.taskId,
   async (newId) => {
+    const generation = ++loadGeneration;
     stopTaskPolling();
     // Reset per-task state before anything else: the deep-link override,
     // the thread collapse, the error banner, pending edit/delete state
@@ -1139,6 +1155,10 @@ watch(
     editingCommentId.value = "";
     editingCommentText.value = "";
     pendingDeleteCommentId.value = "";
+    editing.value = false;
+    editTitleInvalid.value = false;
+    loading.value = false;
+    notFound.value = false;
     // The dialogs stay mounted at app level: a stale fullscreen viewer would
     // otherwise resurface above the next opened task
     fullscreenAttachment.value = null;
@@ -1149,33 +1169,38 @@ watch(
       if (!statusesStore.catalog.length) {
         statusesStore.fetchAll().catch(() => {});
       }
+      tasksStore.clearCurrentTask();
       loading.value = true;
-      editing.value = false;
-      notFound.value = false;
       // Restore the add-comment draft first, under the NEW task's key, so
       // a task A→B switch can never write task A's text into B's draft
       newComment.value = loadCommentDraft(addCommentDraftKey.value);
       try {
         await tasksStore.fetchById(newId);
+        if (!isCurrentLoad(generation, newId)) return;
         await projectsStore.fetchAll();
+        if (!isCurrentLoad(generation, newId)) return;
       } catch (e) {
+        if (!isCurrentLoad(generation, newId)) return;
         // The task is missing or sits in a restricted project the user
         // cannot see (404): show a dedicated state instead of an empty body.
         if (e?.response?.status === 404) {
           notFound.value = true;
-          tasksStore.currentTask = null;
+          tasksStore.clearCurrentTask();
         }
       } finally {
-        loading.value = false;
+        if (isCurrentLoad(generation, newId)) {
+          loading.value = false;
+        }
       }
+      if (!isCurrentLoad(generation, newId)) return;
       if (!notFound.value) {
         startTaskPolling();
         if (props.commentId) {
-          await handleCommentDeepLink();
+          await handleCommentDeepLink(generation, newId);
         }
       }
     } else {
-      tasksStore.currentTask = null;
+      tasksStore.clearCurrentTask();
     }
   },
   { immediate: true },
@@ -1188,14 +1213,17 @@ watch(
   () => props.commentId,
   (newCommentId) => {
     if (newCommentId && task.value && task.value.id === props.taskId) {
-      handleCommentDeepLink();
+      handleCommentDeepLink(loadGeneration, props.taskId);
     }
   },
 );
 
-async function handleCommentDeepLink() {
+async function handleCommentDeepLink(
+  generation = loadGeneration,
+  taskId = props.taskId,
+) {
   const commentId = props.commentId;
-  if (!commentId || !task.value) return;
+  if (!commentId || !task.value || props.taskId !== taskId) return;
   const exists = (task.value.comments || []).some((c) => c.id === commentId);
   if (!exists) {
     // Unknown comment (deleted, or a stale link): strip the param so the
@@ -1210,7 +1238,9 @@ async function handleCommentDeepLink() {
   showAllComments.value = true;
   forceSectionOpen("comments");
   await nextTick();
+  if (!isCurrentLoad(generation, taskId)) return;
   requestAnimationFrame(() => {
+    if (!isCurrentLoad(generation, taskId)) return;
     const el = document.getElementById(`comment-${commentId}`);
     if (!el) return;
     el.scrollIntoView({ block: "center" });
@@ -1376,7 +1406,6 @@ function measureComments() {
 
 onBeforeUnmount(() => {
   stopTaskPolling();
-  stopVoiceStatusPolling();
   commentResizeObserver.disconnect();
   if (highlightTimer) clearTimeout(highlightTimer);
   if (dependencySearchTimer) clearTimeout(dependencySearchTimer);
@@ -1419,6 +1448,7 @@ function startEdit() {
     projectId: task.value.projectId,
   };
   startDependencyDraft();
+  editTitleInvalid.value = false;
   editing.value = true;
   // Fetch users for the assignee picker
   fetchUsers();
@@ -1441,31 +1471,29 @@ function cancelEdit() {
 
 async function saveEdit() {
   if (!task.value) return;
+  const taskId = props.taskId;
+  const generation = loadGeneration;
   dialogError.value = "";
+  const title = validateTaskTitle(editForm.value.title);
+  if (title.error) {
+    editTitleInvalid.value = true;
+    dialogError.value = title.error;
+    return;
+  }
+  editTitleInvalid.value = false;
   saving.value = true;
   try {
-    await tasksStore.update(props.taskId, {
-      title: editForm.value.title,
+    // One bulk update: title/fields and the final assignee list travel in a
+    // single PUT instead of a per-assignee add/remove request storm.
+    await tasksStore.update(taskId, {
+      title: title.value,
       description: editForm.value.description,
       priority: editForm.value.priority,
       dueDate: editForm.value.dueDate || null,
       projectId: editForm.value.projectId,
+      assignees: editForm.value.assignees,
     });
-    // Update assignees separately
-    const currentAssignees = (task.value.assignees || []).map((a) => a.userId);
-    const newAssignees = editForm.value.assignees;
-    // Remove assignees that are no longer selected
-    for (const userId of currentAssignees) {
-      if (!newAssignees.includes(userId)) {
-        await tasksStore.removeAssignee(props.taskId, userId);
-      }
-    }
-    // Add new assignees
-    for (const userId of newAssignees) {
-      if (!currentAssignees.includes(userId)) {
-        await tasksStore.addAssignee(props.taskId, userId);
-      }
-    }
+    if (!isCurrentLoad(generation, taskId)) return;
     // Replace the dependencies when the draft diverges (order matters)
     if (hasDependencies.value) {
       const currentIds = dependencyList.value.map((d) => d.taskId);
@@ -1474,42 +1502,54 @@ async function saveEdit() {
         newIds.length !== currentIds.length ||
         newIds.some((id, index) => id !== currentIds[index])
       ) {
-        await tasksStore.setDependencies(props.taskId, newIds);
+        await tasksStore.setDependencies(taskId, newIds);
+        if (!isCurrentLoad(generation, taskId)) return;
       }
     }
     // Replace the labels when the draft diverges
-    const currentLabels = task.value.labels || [];
+    const currentLabels = task.value?.labels || [];
     const newLabels = editForm.value.labels;
     if (
       newLabels.length !== currentLabels.length ||
       newLabels.some((label, index) => label !== currentLabels[index])
     ) {
-      await tasksStore.setLabels(props.taskId, newLabels);
+      await tasksStore.setLabels(taskId, newLabels);
+      if (!isCurrentLoad(generation, taskId)) return;
     }
     // Refresh the task to get updated assignee names
-    await tasksStore.fetchById(props.taskId);
+    await tasksStore.fetchById(taskId);
+    if (!isCurrentLoad(generation, taskId)) return;
     editing.value = false;
     emit("updated");
   } catch (e) {
+    if (!isCurrentLoad(generation, taskId)) return;
     setDialogError(e, "Failed to update task");
   } finally {
-    saving.value = false;
+    if (isCurrentLoad(generation, taskId)) {
+      saving.value = false;
+    }
   }
 }
 
 async function onStatusChange(event) {
   if (!task.value) return;
+  const taskId = props.taskId;
+  const generation = loadGeneration;
   const newStatus = event.target.value;
   if (newStatus === task.value.status) return;
   dialogError.value = "";
   savingStatus.value = true;
   try {
-    await tasksStore.update(props.taskId, { status: newStatus });
+    await tasksStore.update(taskId, { status: newStatus });
+    if (!isCurrentLoad(generation, taskId)) return;
     emit("updated");
   } catch (e) {
+    if (!isCurrentLoad(generation, taskId)) return;
     setDialogError(e, "Failed to update status");
   } finally {
-    savingStatus.value = false;
+    if (isCurrentLoad(generation, taskId)) {
+      savingStatus.value = false;
+    }
   }
 }
 

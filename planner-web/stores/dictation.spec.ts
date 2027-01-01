@@ -775,3 +775,50 @@ describe("dictation store preferences", () => {
     expect(store.jobId).toBeNull();
   });
 });
+
+describe("dictation store job id encoding", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  it("encodes a job id with reserved characters in every request path", async () => {
+    const jobId = "job/1?x=2#frag";
+    const encoded = encodeURIComponent(jobId);
+    mockApiGet.mockImplementation((url: string) => {
+      if (url.endsWith("/actions")) {
+        return Promise.resolve({ data: { batches: [] } });
+      }
+      return Promise.resolve({ data: jobView({ jobId }) });
+    });
+    mockApiPost.mockResolvedValue({ data: { actions: [] } });
+    const store = useDictationStore();
+
+    await store.fetchJob(jobId);
+    await store.previewActions(jobId);
+    await store.fetchAppliedActions(jobId);
+
+    expect(mockApiGet).toHaveBeenCalledWith(`/dictation/${encoded}`, {
+      params: undefined,
+      timeout: undefined,
+    });
+    expect(mockApiPost).toHaveBeenCalledWith(
+      `/dictation/${encoded}/actions/preview`,
+    );
+    expect(mockApiGet).toHaveBeenCalledWith(`/dictation/${encoded}/actions`);
+  });
+
+  it("encodes the job id when polling a resumed job", async () => {
+    const jobId = "job/1?x=2";
+    mockApiGet.mockResolvedValue({ data: jobView({ jobId }) });
+    const store = useDictationStore();
+    store.resumeFrom(jobId);
+
+    await store.poll();
+
+    expect(mockApiGet).toHaveBeenCalledWith(
+      `/dictation/${encodeURIComponent(jobId)}`,
+      { params: undefined, timeout: undefined },
+    );
+  });
+});

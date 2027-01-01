@@ -9,13 +9,41 @@ export interface UserSession {
   role?: "admin" | "user";
 }
 
+function readStoredValue(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the cached user from localStorage. Corrupt JSON must never prevent
+ * the app from booting: fall back to null and drop the unreadable entry.
+ */
+function loadStoredUser(): Record<string, unknown> | null {
+  const raw = readStoredValue("user");
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // fall through to cleanup
+  }
+  try {
+    localStorage.removeItem("user");
+  } catch {
+    // storage unavailable
+  }
+  return null;
+}
+
 export const useAuthStore = defineStore("auth", {
   state: () => ({
-    token: localStorage.getItem("token") || "",
-    user: JSON.parse(localStorage.getItem("user") || "null") as Record<
-      string,
-      unknown
-    > | null,
+    token: readStoredValue("token") || "",
+    user: loadStoredUser(),
     initialized: false,
   }),
 

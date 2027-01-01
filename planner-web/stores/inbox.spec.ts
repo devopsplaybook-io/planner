@@ -252,3 +252,157 @@ describe("inbox store", () => {
     );
   });
 });
+describe("inbox store refresh and races", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  it("silently merges the loaded window in place and preserves item identity", async () => {
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        items: [inboxItem(), inboxItem({ id: "job-2", preview: "Old" })],
+        total: 2,
+        hasMore: false,
+      },
+    });
+    const store = useInboxStore();
+    await store.fetchPage(true);
+    const first = store.items[0];
+    store.error = "previous";
+
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        items: [
+          inboxItem({ preview: "Updated" }),
+          inboxItem({ id: "job-3", preview: "New" }),
+        ],
+        total: 3,
+        hasMore: false,
+      },
+    });
+    await store.refreshSilent();
+
+    expect(mockApiGet).toHaveBeenLastCalledWith("/dictation/inbox", {
+      params: { limit: 20, offset: 0 },
+    });
+    expect(store.items.map((item) => item.id)).toEqual(["job-1", "job-3"]);
+    expect(store.items[0]).toBe(first);
+    expect(first!.preview).toBe("Updated");
+    expect(store.total).toBe(3);
+    expect(store.hasMore).toBe(true);
+    expect(store.loading).toBe(false);
+    expect(store.error).toBe("previous");
+  });
+
+  it("keeps the tail when more than one refresh page is loaded", async () => {
+    const store = useInboxStore();
+    store.items = Array.from({ length: 60 }, (_, index) =>
+      inboxItem({ id: `job-${index + 1}` }),
+    ) as never;
+    store.total = 60;
+    mockApiGet.mockResolvedValueOnce({
+      data: {
+        items: Array.from({ length: 50 }, (_, index) =>
+          inboxItem({ id: `job-${index + 1}` }),
+        ),
+        total: 60,
+        hasMore: true,
+      },
+    });
+
+    await store.refreshSilent();
+
+    expect(mockApiGet).toHaveBeenCalledWith("/dictation/inbox", {
+      params: { limit: 50, offset: 0 },
+    });
+    expect(store.items).toHaveLength(60);
+    expect(store.items[59]!.id).toBe("job-60");
+    expect(store.hasMore).toBe(false);
+  });
+
+  it("keeps the existing list and error state when a silent refresh fails", async () => {
+    const store = useInboxStore();
+    store.items = [inboxItem()] as never;
+    store.total = 1;
+    store.error = "";
+    mockApiGet.mockRejectedValueOnce(new Error("offline"));
+
+    await store.refreshSilent();
+
+    expect(store.items.map((item) => item.id)).toEqual(["job-1"]);
+    expect(store.error).toBe("");
+    expect(store.loading).toBe(false);
+    expect(store.loadingMore).toBe(false);
+  });
+
+  it("does not start a silent refresh while a page load is in flight", async () => {
+    const store = useInboxStore();
+    store.loading = true;
+    await store.refreshSilent();
+    expect(mockApiGet).not.toHaveBeenCalled();
+    expect(store.loading).toBe(true);
+  });
+
+  it("ignores a stale fetchPage response after the filter changes", async () => {
+    let resolveFirst: (value: unknown) => void = () => {};
+    const oldItem = inboxItem({ id: "job-old" });
+    const doneItem = inboxItem({ id: "job-done", status: "done" });
+    mockApiGet
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFirst = resolve; }),
+      )
+      .mockResolvedValueOnce({
+        data: { items: [doneItem], total: 1, hasMore: false },
+      });
+    const store = useInboxStore();
+
+    const first = store.fetchPage(true);
+    const filtered = store.setFilter({
+      status: "done",
+      source: null,
+      includeArchived: false,
+    });
+    await filtered;
+    expect(store.items.map((item) => item.id)).toEqual(["job-done"]);
+
+    resolveFirst({ data: { items: [oldItem], total: 5, hasMore: true } });
+    await first;
+
+    expect(store.items.map((item) => item.id)).toEqual(["job-done"]);
+    expect(store.total).toBe(1);
+    expect(store.hasMore).toBe(false);
+    expect(store.loading).toBe(false);
+  });
+
+  it("encodes job ids with reserved characters in inbox paths", async () => {
+    const jobId = "job/1?x=2";
+    const encoded = encodeURIComponent(jobId);
+    mockApiGet.mockImplementation((url: string) => {
+      if (url.endsWith("/badge")) {
+        return Promise.resolve({ data: { unread: 0, processing: 0 } });
+      }
+      return Promise.resolve({ data: inboxItem({ id: jobId }) });
+    });
+    mockApiPatch.mockResolvedValue({ data: {} });
+    mockApiDelete.mockResolvedValue({ data: {} });
+    mockApiPost.mockResolvedValue({ data: { type: "task", targetId: "t1" } });
+    const store = useInboxStore();
+
+    await store.fetchDetail(jobId);
+    await store.archive(jobId, false);
+    await store.remove(jobId);
+    await store.convert(jobId, { target: "task", projectId: "p1" });
+
+    expect(mockApiGet).toHaveBeenCalledWith(`/dictation/${encoded}`);
+    expect(mockApiPatch).toHaveBeenCalledWith(`/dictation/inbox/${encoded}`, {
+      archived: false,
+    });
+    expect(mockApiDelete).toHaveBeenCalledWith(`/dictation/inbox/${encoded}`);
+    expect(mockApiPost).toHaveBeenCalledWith(
+      `/dictation/inbox/${encoded}/convert`,
+      { target: "task", projectId: "p1" },
+    );
+  });
+});

@@ -123,10 +123,12 @@ const filteredNotes = computed(() => {
 const searchQuery = ref("");
 const searchResults = ref([]);
 const searching = ref(false);
+let searchGeneration = 0;
 
 const isSearchActive = computed(() => searchQuery.value.trim().length > 0);
 
 async function runSearch() {
+  const generation = ++searchGeneration;
   const q = searchQuery.value.trim();
   if (!q) {
     searchResults.value = [];
@@ -140,11 +142,15 @@ async function runSearch() {
     if (filterId) {
       params.projectIds = projectsStore.subtreeProjectIds(filterId);
     }
-    searchResults.value = await notesStore.searchNotes(params);
+    const results = await notesStore.searchNotes(params);
+    if (generation !== searchGeneration) return;
+    searchResults.value = results;
   } catch {
     // Keep the previous results on failure
   } finally {
-    searching.value = false;
+    if (generation === searchGeneration) {
+      searching.value = false;
+    }
   }
 }
 

@@ -48,6 +48,7 @@ import {
   getComment,
   getTaskAttachment,
   removeAssignee,
+  replaceAssignees,
   replaceLabels,
   replaceDependencies,
   MutateTaskLabels,
@@ -86,6 +87,7 @@ jest.mock("./TasksData", () => {
     TasksDataUpdate: jest.fn(),
     addAssignee: jest.fn(),
     removeAssignee: jest.fn(),
+    replaceAssignees: jest.fn(),
     addComment: jest.fn(),
     deleteComment: jest.fn(),
     getComment: jest.fn(),
@@ -1620,6 +1622,130 @@ describe("TasksRoutes project visibility", () => {
     expect(task.projectId).toBe(from.id);
     expect(task.title).toBe("Renamed");
     expect(TasksDataUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  // ==================== ASSIGNEES (PUT atomic) ====================
+  it("should replace the assignees in one bulk call on PUT", async () => {
+    const task = makeTask(publicProject);
+    task.assignees = [{ userId: "user-1" }];
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    (UsersDataGet as jest.Mock).mockResolvedValue({ name: "User" });
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { assignees: [" user-2 ", "user-3", "user-2"] },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(replaceAssignees).toHaveBeenCalledTimes(1);
+    expect(replaceAssignees).toHaveBeenCalledWith(task.id, [
+      "user-2",
+      "user-3",
+    ]);
+    expect(task.assignees).toEqual([
+      { userId: "user-2" },
+      { userId: "user-3" },
+    ]);
+    expect(res.json().assignees).toEqual([
+      { userId: "user-2" },
+      { userId: "user-3" },
+    ]);
+    expect(TaskActivityDataAdd).toHaveBeenCalledWith(
+      task.id,
+      "user-1",
+      "assignees",
+    );
+  });
+
+  it("should clear the assignees when PUT sends an empty array", async () => {
+    const task = makeTask(publicProject);
+    task.assignees = [{ userId: "user-1" }];
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { assignees: [] },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(replaceAssignees).toHaveBeenCalledWith(task.id, []);
+    expect(task.assignees).toEqual([]);
+  });
+
+  it("should not write assignees when they are omitted or unchanged", async () => {
+    const task = makeTask(publicProject);
+    task.assignees = [{ userId: "user-1" }];
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    (UsersDataGet as jest.Mock).mockResolvedValue({ name: "User" });
+
+    await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { title: "Renamed" },
+    });
+    await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { assignees: ["user-1"] },
+    });
+
+    expect(replaceAssignees).not.toHaveBeenCalled();
+    expect(TaskActivityDataAdd).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      "assignees",
+    );
+  });
+
+  it("should answer 400 when PUT assignees are invalid or reference an unknown user", async () => {
+    const task = makeTask(publicProject);
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    (UsersDataGet as jest.Mock).mockImplementation(async (id: string) =>
+      id === "missing-user" ? null : { name: "User" },
+    );
+
+    for (const assignees of [
+      "user-1",
+      [1],
+      [""],
+      ["missing-user"],
+    ]) {
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${task.id}`,
+        payload: { assignees },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toContain("assignees");
+    }
+    expect(replaceAssignees).not.toHaveBeenCalled();
+  });
+
+  it("should enforce the update permission on PUT assignees", async () => {
+    const project = makeProject("restricted", [
+      { userId: "user-1", permission: "view" },
+    ]);
+    const task = makeTask(project);
+    task.assignees = [{ userId: "user-1" }];
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    (UsersDataGet as jest.Mock).mockResolvedValue({ name: "User" });
+
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { assignees: ["user-2"] },
+    });
+
+    expect(res.statusCode).toBe(403);
+    expect(replaceAssignees).not.toHaveBeenCalled();
+    expect(task.assignees).toEqual([{ userId: "user-1" }]);
   });
 
   // ==================== STATUS VALIDATION ====================

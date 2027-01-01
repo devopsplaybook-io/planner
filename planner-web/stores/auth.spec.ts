@@ -128,3 +128,37 @@ describe("applySession", () => {
     expect(localStorage.getItem("user")).toBeNull();
   });
 });
+
+describe("auth store corrupt local storage", () => {
+  it("ignores corrupt user JSON and removes the unreadable entry", () => {
+    localStorage.setItem("user", "{not-json");
+    const store = useAuthStore();
+    expect(store.user).toBeNull();
+    expect(localStorage.getItem("user")).toBeNull();
+  });
+
+  it.each([["[1,2]"], ['"text"'], ["null"]])(
+    "rejects non-object stored user %s",
+    (raw) => {
+      localStorage.setItem("user", raw);
+      const store = useAuthStore();
+      expect(store.user).toBeNull();
+      expect(localStorage.getItem("user")).toBeNull();
+    },
+  );
+
+  it("does not throw when localStorage access is denied", () => {
+    const getItemSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("denied");
+      });
+    try {
+      const store = useAuthStore();
+      expect(store.token).toBe("");
+      expect(store.user).toBeNull();
+    } finally {
+      getItemSpy.mockRestore();
+    }
+  });
+});

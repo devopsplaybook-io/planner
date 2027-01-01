@@ -34,6 +34,8 @@
 </template>
 
 <script setup>
+import { sanitizeAppPath } from "../utils/appLink";
+
 const router = useRouter();
 const { toasts, dismissToast } = useToasts();
 
@@ -47,8 +49,12 @@ function open(toast) {
   if (!toast.url) {
     return;
   }
+  const path = sanitizeAppPath(toast.url);
   dismissToast(toast.id);
-  router.push(toast.url);
+  if (!path) {
+    return;
+  }
+  router.push(path);
 }
 </script>
 

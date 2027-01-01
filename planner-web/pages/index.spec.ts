@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { computed, defineComponent, h, onMounted, ref, watch } from "vue";
+import { computed, defineComponent, h, onMounted, onUnmounted, ref, watch } from "vue";
 
 import IndexPage from "./index.vue";
 
@@ -11,6 +11,7 @@ vi.stubGlobal("ref", ref);
 vi.stubGlobal("computed", computed);
 vi.stubGlobal("watch", watch);
 vi.stubGlobal("onMounted", onMounted);
+vi.stubGlobal("onUnmounted", onUnmounted);
 
 const dashboard = {
   overdue: [],
@@ -58,10 +59,13 @@ const recommendationStore = {
   loading: false,
   generating: false,
   hasRecommendation: false,
+  regenerationError: "",
   recommendation: null as RecommendationStub | null,
   fetchConfig: vi.fn(async () => undefined),
   fetchRecommendation: vi.fn(),
-  regenerateRecommendation: vi.fn(),
+  regenerateRecommendation: vi.fn(async () => ({})),
+  cancelRegeneration: vi.fn(),
+  dismissRegenerationError: vi.fn(),
 };
 const router = { replace: vi.fn() };
 const route = { path: "/", query: {} };
@@ -125,6 +129,10 @@ const stubs = {
 
 beforeEach(() => {
   route.query = {};
+  recommendationStore.isLlmEnabled = false;
+  recommendationStore.regenerationError = "";
+  recommendationStore.cancelRegeneration.mockClear();
+  recommendationStore.dismissRegenerationError.mockClear();
   tasksStore.fetchDashboard.mockClear();
   tasksStore.fetchAll.mockClear();
   router.replace.mockClear();
@@ -246,5 +254,29 @@ describe("Dashboard label filter", () => {
     expect(tasksStore.fetchDashboard).toHaveBeenLastCalledWith({
       labels: "bug",
     });
+  });
+});
+
+describe("Dashboard recommendation errors", () => {
+  it("renders a dismissible regeneration error banner", async () => {
+    recommendationStore.isLlmEnabled = true;
+    recommendationStore.regenerationError = "Timed out waiting for recommendations";
+    const wrapper = mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+
+    const banner = wrapper.find(".dialog-error");
+    expect(banner.exists()).toBe(true);
+    expect(banner.text()).toContain("Timed out waiting for recommendations");
+
+    await wrapper.find(".dialog-error-dismiss").trigger("click");
+    expect(recommendationStore.dismissRegenerationError).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("cancels an in-flight regeneration when leaving the page", async () => {
+    const wrapper = mount(IndexPage, { global: { components: stubs } });
+    await flushPromises();
+    wrapper.unmount();
+    expect(recommendationStore.cancelRegeneration).toHaveBeenCalledTimes(1);
   });
 });

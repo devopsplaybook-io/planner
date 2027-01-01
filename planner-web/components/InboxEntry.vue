@@ -83,7 +83,7 @@
                 ? 'A processing recording cannot be deleted'
                 : 'Delete this recording'
             "
-            @click="remove"
+            @click="askDelete"
           >
             <i class="bi bi-trash" /> Delete
           </button>
@@ -143,6 +143,15 @@
         <p v-else class="detail-hint">No transcript is available yet.</p>
       </template>
     </div>
+
+    <ConfirmDialog
+      :open="showDeleteConfirm"
+      title="Delete recording"
+      message="Delete this recording and its transcript? This cannot be undone."
+      confirm-label="Delete"
+      @confirm="confirmDelete"
+      @cancel="showDeleteConfirm = false"
+    />
   </article>
 </template>
 
@@ -161,6 +170,7 @@ const expanded = ref(false);
 const detailLoading = ref(false);
 const detailError = ref("");
 const detail = ref(null);
+const showDeleteConfirm = ref(false);
 
 const STAGE_LABELS = {
   queued: "Queued",
@@ -267,17 +277,15 @@ async function toggleArchive() {
   });
 }
 
-async function remove() {
+function askDelete() {
   if (props.item.status === "processing") {
     return;
   }
-  if (
-    !window.confirm(
-      "Delete this recording and its transcript? This cannot be undone.",
-    )
-  ) {
-    return;
-  }
+  showDeleteConfirm.value = true;
+}
+
+async function confirmDelete() {
+  showDeleteConfirm.value = false;
   const result = await inboxStore.remove(props.item.id);
   if (result.error) {
     pushToast({ kind: "error", title: "Delete failed", message: result.error });

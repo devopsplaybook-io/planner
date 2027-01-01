@@ -96,6 +96,7 @@ import { formatLocalDate } from "../utils/date";
 const tasksStore = useTasksStore();
 const projectsStore = useProjectsStore();
 const statusesStore = useStatusesStore();
+const { pushToast } = useToasts();
 const router = useRouter();
 const route = useRoute();
 
@@ -303,7 +304,11 @@ async function onDrop(dateStr) {
   try {
     await tasksStore.update(task.id, { dueDate: dateStr });
   } catch (e) {
-    alert(e.response?.data?.error || "Failed to reschedule task");
+    pushToast({
+      kind: "error",
+      title: "Failed to reschedule task",
+      message: e?.response?.data?.error || "Please try again.",
+    });
   }
 }
 </script>
