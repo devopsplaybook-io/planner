@@ -52,8 +52,10 @@ podLabels: {}
 # Kubernetes API, so this is disabled by default.
 automountServiceAccountToken: false
 
-# Grace period for pod termination (Planner has no SIGTERM handler; SQLite WAL
-# is crash-safe, so this is only a courtesy to in-flight requests).
+# Grace period for pod termination. On SIGTERM the server drains: stop the
+# embedded STT child processes, close the Fastify HTTP server, close the
+# database, then exit (a 10s force-exit timer caps the drain, well within this
+# 30s grace).
 terminationGracePeriodSeconds: 30
 
 # Pod-level security context. Planner runs as the non-root `node` user
@@ -158,14 +160,16 @@ ingress:
           pathType: Prefix
   tls: []
 
-# Resource requests/limits for the Planner container.
+# Resource requests/limits for the Planner container. Sized for the embedded
+# whisper.cpp STT engine (ggml-base peaks at ~284 MB RSS) per
+# docs/dictation-benchmark.md and docs/specs/DICTATION.md (2 CPU / 2 GiB limits).
 resources:
   requests:
-    cpu: 100m
-    memory: 20Mi
+    cpu: 250m
+    memory: 512Mi
   limits:
-    cpu: "1"
-    memory: 500Mi
+    cpu: "2"
+    memory: 2Gi
 
 # Probes hit the unauthenticated GET /api/status endpoint.
 startupProbe:
@@ -212,14 +216,17 @@ extraVolumes: []
 extraVolumeMounts: []
 
 # Optional NetworkPolicy. Disabled by default because the GitOps repository
-# owns network policies. When enabled with empty rule lists it denies all
-# traffic (the safe default).
+# owns network policies. When enabled, the policy always selects both Ingress
+# and Egress; an empty ingress or egress list renders an empty rule list, which
+# denies all traffic in that direction (Kubernetes empty-rules semantics).
 networkPolicy:
   enabled: false
   ingress: []
   egress: []
 
-# Optional PodDisruptionBudget. Disabled by default.
+# Optional PodDisruptionBudget. Disabled by default. Rendered only when
+# replicaCount > 1: with a single replica a minAvailable: 1 PDB would block
+# node drains.
 podDisruptionBudget:
   enabled: false
   minAvailable: 1

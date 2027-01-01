@@ -1,6 +1,6 @@
 dependencies:
 - name: planner-llm-agent
   repository: ""
-  version: 0.1.0
-digest: sha256:bbdae3f415d76a6c4af303eb4a664ed530284d03b9eee9fd2c659598bd3c2bff
-generated: "2026-12-06T23:41:14.242036097Z"
+  version: 0.2.0
+digest: sha256:ff80f1f352c353e1a679b80b0914f10d5018c553690fc30b9e513ca9c5924ff6
+generated: "2027-01-01T11:48:21.796736911Z"

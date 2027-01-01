@@ -5,6 +5,40 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2027-01-01
+
+### Added
+
+- SIGTERM/SIGINT graceful shutdown in the server: the STT child processes
+  (ffmpeg/whisper-cli) are terminated, queued transcriptions are rejected, the
+  Fastify server is closed, the database is closed, then the process exits (with
+  a 10 s force-exit timer and a second-signal fast exit).
+- `HEALTHCHECK` in the runtime Docker image and a checksum-verified Traefik
+  download in the development proxy script.
+
+### Changed
+
+- Infrastructure, Helm chart, Kustomize and CI hardening:
+  - Agent subchart RBAC requires a dedicated ServiceAccount (`rbac.create`
+    fails otherwise) and the ClusterRoleBinding name includes the release
+    namespace.
+  - Default resources sized for the embedded STT engine (requests
+    250m/512Mi, limits 2 CPU/2Gi) in the chart and the Kustomize base.
+  - NetworkPolicy always selects Ingress and Egress (empty list denies that
+    direction); the PDB is rendered only when `replicaCount > 1`.
+  - Kustomize base: `Recreate` strategy, chart-level hardening/probes, image
+    tag `1.13.0`, `JWT_KEY` secret key name aligned with the chart, and no
+    shipped Secret (create `planner-secrets` with `JWT_KEY` first).
+  - Docker build context excludes build artifacts; base images, the
+    PostgreSQL service image, GitHub Actions and whisper.cpp are pinned and
+    verified; workflows use least-privilege `permissions`.
+  - The dev dependency-rebuild script is non-destructive by default
+    (destructive actions are opt-in flags); the proxy script detects the
+    architecture, verifies downloads and no longer exposes the dashboard.
+  - Documentation drift fixed (CI workflows list, links, dictation spec
+    markers, chart README), minor version bumped to 1.13.0 (chart 0.4.0,
+    `planner-llm-agent` subchart 0.2.0).
+
 ## [1.12.0] - 2027-01-01
 
 ### Added

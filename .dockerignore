@@ -1,4 +1,12 @@
 .git
 node_modules
 **/node_modules
+dist
+**/dist
+coverage
+**/coverage
+.output
+**/.output
+.nuxt
+**/.nuxt
 planner-proxy/bin

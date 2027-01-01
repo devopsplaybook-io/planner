@@ -1,4 +1,6 @@
 # Render every optional template (CI only). Not a realistic deployment.
+# replicaCount 2 exercises the PodDisruptionBudget (rendered only when > 1).
+replicaCount: 2
 serviceAccount:
   create: true
   annotations:

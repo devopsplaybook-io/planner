@@ -23,7 +23,9 @@ import {
   SttNoSpeechError,
   SttWhisperCppCleanStalePartFiles,
   SttWhisperCppPrepareModel,
+  SttWhisperCppResetShutdownForTests,
   SttWhisperCppScheduleBatch,
+  SttWhisperCppShutdown,
   SttWhisperCppTranscribe,
 } from "./SttWhisperCpp";
 import { DictationTelemetryInit } from "./DictationTelemetry";
@@ -722,6 +724,80 @@ it("should run interactive transcriptions before queued batch work", async () =>
       expect(call).toBeDefined();
       expect(call!.parent).toBe(parentSpan);
     }
+  });
+});
+
+describe("SttWhisperCpp shutdown", () => {
+  let config: Config;
+  let activeWhisperChild: any;
+
+  beforeEach(() => {
+    SttWhisperCppResetShutdownForTests();
+    config = new Config();
+    config.STT_MODE = "embedded";
+    config.STT_EMBEDDED_MODEL = "ggml-base";
+    config.DATA_DIR = "/data-test";
+    config.TMP_DIR = "/tmp/stt-test";
+    mockPathExists.mockResolvedValue(true);
+    mockEnsureDir.mockResolvedValue(undefined);
+    mockRename.mockResolvedValue(undefined);
+    mockRemove.mockResolvedValue(undefined);
+    mockReadDir.mockResolvedValue([]);
+    activeWhisperChild = null;
+  });
+
+  afterEach(() => {
+    SttWhisperCppResetShutdownForTests();
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it("should SIGTERM active child processes and reject queued transcriptions", async () => {
+    mockSpawn.mockImplementation((command: string) => {
+      const child = fakeChild();
+      if (command === "ffmpeg") {
+        setImmediate(() => child.emit("close", 0));
+      } else {
+        activeWhisperChild = child;
+        // Stays running until the test ends it explicitly.
+      }
+      return child;
+    });
+
+    const active = SttWhisperCppTranscribe(
+      config,
+      "/tmp/stt-test/dictation/s1.audio",
+      "audio/webm",
+      "en",
+    );
+    await waitFor(() => activeWhisperChild !== null);
+    const queued = SttWhisperCppTranscribe(
+      config,
+      "/tmp/stt-test/dictation/s2.audio",
+      "audio/webm",
+      "en",
+    );
+    await flush();
+    // Only the running transcription spawned ffmpeg and whisper-cli
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+
+    SttWhisperCppShutdown();
+
+    expect(activeWhisperChild.kill).toHaveBeenCalledWith("SIGTERM");
+    await expect(queued).rejects.toThrow("Server shutting down");
+    await expect(
+      SttWhisperCppTranscribe(
+        config,
+        "/tmp/stt-test/dictation/s3.audio",
+        "audio/webm",
+        "en",
+      ),
+    ).rejects.toThrow("Server shutting down");
+
+    activeWhisperChild.emit("close", 143);
+    await expect(active).rejects.toThrow(
+      "whisper-cli failed with exit code 143",
+    );
   });
 });
 

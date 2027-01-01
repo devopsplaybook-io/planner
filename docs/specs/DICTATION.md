@@ -235,8 +235,8 @@ All long-running work is persisted in the database and resumed after a restart. 
 - [x] The feature is additive in `init-0029.sql` (SQLite and PostgreSQL): job kind, client id, archive state, meeting segments/summary/decisions/chunk progress, durable audio/retention, conversion state and the two user preferences; indexes back the inbox listing, client-id idempotency and kind/status recovery. Older servers ignore the new columns, so a rollback works once in-flight imports are drained.
 - [x] Single-replica assumption is explicit: the STT two-lane scheduler, the per-user single-flight checks and the meeting worker are in-process. Jobs are durable and resume after a restart, but a multi-replica deployment would need a shared queue and coordination (out of scope).
 - [x] Tests cover chunk-plan splitting/coverage, silence parsing, progress/revision persistence, restart resume, summary bounds, import limits and idempotency, inbox filters/pagination/permissions/archive/delete/conversion, badge counts, notification gating and content-free payloads, the interactive-before-batch scheduler, and the IndexedDB queue bounds/flush plus the inbox store on the web side. Telemetry helpers only accept scalar metadata (ids, kinds, statuses, counts, durations), so transcript or audio content cannot be attached to a span or metric.
-- [ ] Diarization and real-time streaming during a meeting are out of scope; the timestamped segment shape leaves room for a future speaker field. Sharing transcripts with other users is out of scope.
-- [ ] Lazy action proposals (deferring stage C until the review is opened) are deferred: progressive raw → polished → actions delivery already keeps actions off the critical path.
+- Out of scope: diarization and real-time streaming during a meeting; the timestamped segment shape leaves room for a future speaker field. Sharing transcripts with other users is out of scope.
+- Deferred: lazy action proposals (deferring stage C until the review is opened); progressive raw → polished → actions delivery already keeps actions off the critical path.
 
 ## Implementation Status
 

@@ -6,6 +6,5 @@ data:
   config.json: |
     {
       "CORS_POLICY_ORIGIN": "",
-      "JWT_KEY": "",
       "DATABASE_TYPE": "sqlite"
     }
