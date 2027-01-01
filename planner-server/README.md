@@ -44,7 +44,7 @@ variables cover the rest of the configuration, notably:
 - `CONFIG_FILE` — path to `config.json` (defaults to `../config.json`).
 - `DATA_DIR` (default `/data`), `TMP_DIR` (default `/tmp`), `DEV_MODE`.
 - `JWT_KEY`, `JWT_VALIDITY_DURATION`, `JWT_SESSION_MAX_DURATION`, `TRUST_PROXY`, `ATTACHMENT_MAX_SIZE`.
-- `DATABASE_POSTGRES_*` — host, port, database, user and password for PostgreSQL.
+- `DATABASE_POSTGRES_*` — host (default `localhost`), port (`5432`), database (`planner`), user (`planner`) and password for PostgreSQL. `DATABASE_POSTGRES_PASSWORD` is required when `DATABASE_TYPE=postgres` unless `DEV_MODE=true` (local development falls back to `planner` with a warning). Optional timeouts: `DATABASE_POSTGRES_CONNECTION_TIMEOUT_MS` (default `10000`), `DATABASE_POSTGRES_IDLE_TIMEOUT_MS` (default `30000`), `DATABASE_POSTGRES_STATEMENT_TIMEOUT_MS`, `DATABASE_POSTGRES_QUERY_TIMEOUT_MS` and `DATABASE_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS` (defaults `60000`; `0` disables the last three).
 - `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_RECOMMENDATION_*`.
 - `STT_*`, `DICTATION_*` — dictation engine and limits.
 - `LOGIN_CODE_*`, `WEB_PUSH_*`, `RATE_LIMIT_*`, `OPENTELEMETRY_*`.

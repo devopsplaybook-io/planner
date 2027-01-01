@@ -5,6 +5,34 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2027-01-01
+
+### Changed
+
+- LLM layer consolidated onto `@devopsplaybook.io/common-utils` `HttpRetry`:
+  the four duplicated call+retry loops (`TaskImprove`, `Recommendation`,
+  `Dictation` polish/actions/summaries and `DictationAsk`) now go through one
+  `LlmComplete` adapter with shared full-jitter backoff and error
+  classification; request payloads (`temperature`/`max_tokens`), parsing,
+  fallback and single-attempt `DictationAsk` semantics are unchanged.
+  `DictationLlmRetryDelayMs` was removed.
+- DB layer hardening: PostgreSQL pool `error` handler (idle-client failures
+  no longer crash the process), a failed `SELECT 1` init check closes the pool
+  and fails fast, configurable timeouts
+  (`DATABASE_POSTGRES_CONNECTION_TIMEOUT_MS` default 10000,
+  `DATABASE_POSTGRES_IDLE_TIMEOUT_MS` default 30000,
+  `DATABASE_POSTGRES_STATEMENT_TIMEOUT_MS`, `DATABASE_POSTGRES_QUERY_TIMEOUT_MS`
+  and `DATABASE_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS` default 60000, `0`
+  disables the last three), a bounded LRU cache for SQLite prepared
+  statements, and the SQL-aware shared `convertToPostgresPlaceholdersCached`
+  converter (literal `?` inside quoted strings and comments is now preserved).
+  No new OpenTelemetry metric instruments were added.
+- PostgreSQL deployments outside `DEV_MODE=true` now require a non-empty
+  `DATABASE_POSTGRES_PASSWORD`; startup fails fast with a clear message (local
+  development with `DEV_MODE=true` falls back to the `planner` default with a
+  warning). The shared DB facade was not adopted (documented in
+  `planner-server/src/utils/DbUtils.ts`).
+
 ## [1.9.0] - 2027-01-01
 
 ### Changed

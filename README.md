@@ -83,6 +83,12 @@ Configuration can be provided via a JSON configuration file (e.g., using a Confi
 | ATTACHMENT_MAX_SIZE   | Maximum attachment size in megabytes                 | `10`                | Config file or environment variable |
 | CORS_POLICY_ORIGIN    | CORS origin policy (empty = same-origin only)        |                     | Config file or environment variable |
 | DATABASE_TYPE         | Database type (`sqlite` or `postgres`)               | sqlite              | Config file or environment variable |
+| DATABASE_POSTGRES_PASSWORD | PostgreSQL password (required when `DATABASE_TYPE=postgres` unless `DEV_MODE=true`) | | Environment variable |
+| DATABASE_POSTGRES_CONNECTION_TIMEOUT_MS | PostgreSQL connection timeout in ms | `10000` | Environment variable |
+| DATABASE_POSTGRES_IDLE_TIMEOUT_MS | PostgreSQL idle client timeout in ms | `30000` | Environment variable |
+| DATABASE_POSTGRES_STATEMENT_TIMEOUT_MS | PostgreSQL `statement_timeout` in ms (`0` disables) | `60000` | Environment variable |
+| DATABASE_POSTGRES_QUERY_TIMEOUT_MS | PostgreSQL `query_timeout` in ms (`0` disables) | `60000` | Environment variable |
+| DATABASE_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS | PostgreSQL `idle_in_transaction_session_timeout` in ms (`0` disables) | `60000` | Environment variable |
 | DATA_DIR              | Data directory                                       | /data               | Config file or environment variable |
 | DEV_MODE              | Skip the JWT_KEY requirement (local development)     | `false`             | Environment variable                |
 | JWT_KEY               | JWT signing key (required; refuses empty or `"dev"`) |                     | Config file or environment variable |
@@ -90,6 +96,8 @@ Configuration can be provided via a JSON configuration file (e.g., using a Confi
 | JWT_SESSION_MAX_DURATION | Absolute session lifetime cap in seconds (never below `JWT_VALIDITY_DURATION`) | `7776000` (90 days) | Config file or environment variable |
 | TRUST_PROXY           | Fastify `trustProxy`: `true`/`false` or comma-separated trusted proxies (`loopback`, `linklocal`, `uniquelocal`, IPs/CIDRs) | `loopback,linklocal,uniquelocal` | Config file or environment variable |
 | TZ                    | Server timezone (IANA name, e.g. `Europe/Paris`)     | `UTC`               | Environment variable                |
+
+PostgreSQL connections use `DATABASE_POSTGRES_HOST` (default `localhost`), `DATABASE_POSTGRES_PORT` (`5432`), `DATABASE_POSTGRES_USER` (`planner`) and `DATABASE_POSTGRES_DATABASE` (`planner`). `DATABASE_POSTGRES_PASSWORD` is mandatory when `DATABASE_TYPE=postgres` unless `DEV_MODE=true` is set for local development (which falls back to the `planner` default and logs a warning); the server refuses to start with a clear error otherwise. Invalid or negative timeout values fall back to their defaults with a warning.
 
 Sessions follow the [session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md): 30-day sliding validity (`JWT_VALIDITY_DURATION` = `2592000`) with a 90-day absolute cap (`JWT_SESSION_MAX_DURATION` = `7776000`). Every issued token carries a `sessionStartedAt` claim; its `exp` is `min(now + JWT_VALIDITY_DURATION, sessionStartedAt + JWT_SESSION_MAX_DURATION)`, and a renewal through `POST /api/users/session` keeps the original `sessionStartedAt`, so a session cannot be extended forever by refreshing it. Tokens issued before the cap existed (no claim) stay valid until their current expiry and acquire the cap on first renewal. The client reissues the token on startup through `POST /api/users/session`. An API key authenticates API requests but is never exchanged for a JWT session: `POST /api/users/session` only mints a token for an interactive JWT session or a successful name/password login. Clients that only need their identity (API-key agents, scripts) use the read-only `GET /api/users/me`, which resolves the caller from either credential and never mints a token.
 

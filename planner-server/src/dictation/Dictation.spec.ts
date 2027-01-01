@@ -213,7 +213,6 @@ import {
   DictationGetRecentJobs,
   DictationInit,
   DictationLlmComplete,
-  DictationLlmRetryDelayMs,
   DictationPolishTranscript,
   DictationResumeJob,
   DictationStartJob,
@@ -1597,22 +1596,17 @@ describe("Dictation pipeline", () => {
       await flush();
     });
 
-    it("bounds the LLM retry delay jitter between half and one times the base", () => {
-      expect(DictationLlmRetryDelayMs(0, () => 0)).toBe(500);
-      expect(DictationLlmRetryDelayMs(0, () => 0.5)).toBe(750);
-      expect(DictationLlmRetryDelayMs(0, () => 1)).toBe(1000);
-      expect(DictationLlmRetryDelayMs(2, () => 0)).toBe(2000);
-      expect(DictationLlmRetryDelayMs(2, () => 1)).toBe(4000);
-      expect(DictationLlmRetryDelayMs(1, () => -1)).toBe(1000);
-      expect(DictationLlmRetryDelayMs(1, () => 2)).toBe(2000);
-    });
-
-    it("applies the jittered delay when retrying an LLM call", async () => {
-      const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0);
+    it("retries an LLM 503 failure with the shared backoff policy", async () => {
+      mockAxios.isAxiosError.mockImplementation(
+        (error: unknown) =>
+          Boolean((error as { isAxiosError?: boolean })?.isAxiosError),
+      );
+      const randomSpy = jest.spyOn(Math, "random").mockReturnValue(1);
       const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
       mockAxios.post
         .mockRejectedValueOnce(
           Object.assign(new Error("upstream"), {
+            isAxiosError: true,
             response: { status: 503 },
           }) as never,
         )
@@ -1622,12 +1616,14 @@ describe("Dictation pipeline", () => {
         const pending = DictationLlmComplete("sys", "prompt", 100);
         await jest.advanceTimersByTimeAsync(0);
         expect(mockAxios.post).toHaveBeenCalledTimes(1);
-        await jest.advanceTimersByTimeAsync(499);
+        await jest.advanceTimersByTimeAsync(999);
         expect(mockAxios.post).toHaveBeenCalledTimes(1);
         await jest.advanceTimersByTimeAsync(1);
-        await jest.advanceTimersByTimeAsync(0);
-        expect(mockAxios.post).toHaveBeenCalledTimes(2);
         await expect(pending).resolves.toBe('{"text":"ok"}');
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining("[Dictation] LLM API attempt 1 failed"),
+        );
       } finally {
         jest.useRealTimers();
         randomSpy.mockRestore();

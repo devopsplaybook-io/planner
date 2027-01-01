@@ -1,10 +1,35 @@
+/**
+ * Planner DB layer (SQLite via better-sqlite3, PostgreSQL via pg).
+ *
+ * Hardened custom layer: PostgreSQL credentials must be provided through
+ * DATABASE_POSTGRES_PASSWORD outside DEV_MODE, the pool has an `error` handler
+ * so an idle-client failure cannot crash the process, connection/query/
+ * statement timeouts are configurable through env vars, and SQLite prepared
+ * statements are cached in a bounded LRU.
+ *
+ * The shared `@devopsplaybook.io/common-utils/db` facade is not adopted: it
+ * changes the call signatures (Span argument, sync/async union), replaces
+ * Planner's migration format (`metadata.key='migrations'` JSON array vs
+ * `db_version` rows) and custom SQLite migration handling, and drops
+ * `DbUtilsQueryCountGet` test hooks and the AsyncLocalStorage transaction
+ * serialization; adopting it would break existing SQLite/PostgreSQL databases.
+ * Only the shared SQL-aware placeholder converter is consumed. No telemetry
+ * (spans or metric instruments) is added here.
+ */
 import { AsyncLocalStorage } from "async_hooks";
+import { convertToPostgresPlaceholdersCached as convertToPostgresPlaceholders } from "@devopsplaybook.io/common-utils/db";
 import { Config } from "../Config";
+
+export { convertToPostgresPlaceholders };
+
+const SQLITE_STATEMENT_CACHE_MAX = 100;
 
 let databaseType: "sqlite" | "postgres" = "sqlite";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let database: any = null;
 let queryCount = 0;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const sqliteStatementCache = new Map<string, any>();
 
 interface TransactionContext {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13,18 +38,101 @@ interface TransactionContext {
 
 const transactionStorage = new AsyncLocalStorage<TransactionContext>();
 
+function parseTimeoutMsEnv(
+  name: string,
+  raw: string | undefined,
+  defaultValue: number,
+): number {
+  if (raw === undefined || raw.trim() === "") {
+    return defaultValue;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    console.warn(
+      `[DbUtils] Invalid ${name}="${raw}", using default ${defaultValue}`,
+    );
+    return defaultValue;
+  }
+  return Math.floor(parsed);
+}
+
+function resolvePostgresPassword(config: Config): string {
+  const configured = process.env.DATABASE_POSTGRES_PASSWORD;
+  if (configured && configured.trim().length > 0) {
+    return configured;
+  }
+  if (config.DEV_MODE) {
+    console.warn(
+      "[DbUtils] DEV_MODE=true: DATABASE_POSTGRES_PASSWORD is not set, using the local development default",
+    );
+    return "planner";
+  }
+  throw new Error(
+    "DATABASE_POSTGRES_PASSWORD must be set when using PostgreSQL (or start with DEV_MODE=true for local development)",
+  );
+}
+
 export async function DbUtilsInit(config: Config): Promise<void> {
   databaseType = config.DATABASE_TYPE as "sqlite" | "postgres";
+  sqliteStatementCache.clear();
   if (databaseType === "postgres") {
+    const password = resolvePostgresPassword(config);
     const { Pool } = await import("pg");
-    database = new Pool({
+    const poolOptions: Record<string, unknown> = {
       host: process.env.DATABASE_POSTGRES_HOST || "localhost",
-      port: parseInt(process.env.DATABASE_POSTGRES_PORT || "5432"),
+      port: parseInt(process.env.DATABASE_POSTGRES_PORT || "5432", 10),
       user: process.env.DATABASE_POSTGRES_USER || "planner",
-      password: process.env.DATABASE_POSTGRES_PASSWORD || "planner",
+      password,
       database: process.env.DATABASE_POSTGRES_DATABASE || "planner",
+      keepAlive: true,
+      connectionTimeoutMillis: parseTimeoutMsEnv(
+        "DATABASE_POSTGRES_CONNECTION_TIMEOUT_MS",
+        process.env.DATABASE_POSTGRES_CONNECTION_TIMEOUT_MS,
+        10000,
+      ),
+      idleTimeoutMillis: parseTimeoutMsEnv(
+        "DATABASE_POSTGRES_IDLE_TIMEOUT_MS",
+        process.env.DATABASE_POSTGRES_IDLE_TIMEOUT_MS,
+        30000,
+      ),
+    };
+    const statementTimeoutMs = parseTimeoutMsEnv(
+      "DATABASE_POSTGRES_STATEMENT_TIMEOUT_MS",
+      process.env.DATABASE_POSTGRES_STATEMENT_TIMEOUT_MS,
+      60000,
+    );
+    if (statementTimeoutMs > 0) {
+      poolOptions.statement_timeout = statementTimeoutMs;
+    }
+    const queryTimeoutMs = parseTimeoutMsEnv(
+      "DATABASE_POSTGRES_QUERY_TIMEOUT_MS",
+      process.env.DATABASE_POSTGRES_QUERY_TIMEOUT_MS,
+      60000,
+    );
+    if (queryTimeoutMs > 0) {
+      poolOptions.query_timeout = queryTimeoutMs;
+    }
+    const idleInTransactionTimeoutMs = parseTimeoutMsEnv(
+      "DATABASE_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS",
+      process.env.DATABASE_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+      60000,
+    );
+    if (idleInTransactionTimeoutMs > 0) {
+      poolOptions.idle_in_transaction_session_timeout =
+        idleInTransactionTimeoutMs;
+    }
+    const pool = new Pool(poolOptions);
+    pool.on("error", (err: Error) => {
+      console.error("[DbUtils] PostgreSQL pool connection error:", err);
     });
-    await database.query("SELECT 1");
+    database = pool;
+    try {
+      await database.query("SELECT 1");
+    } catch (error) {
+      await pool.end().catch(() => {});
+      database = null;
+      throw error;
+    }
   } else {
     const Database = (await import("better-sqlite3")).default;
     database = new Database(`${config.DATA_DIR}/database.db`);
@@ -40,6 +148,7 @@ export function DbUtilsInitGetDatabase() {
 }
 
 export async function DbUtilsClose(): Promise<void> {
+  sqliteStatementCache.clear();
   if (!database) {
     return;
   }
@@ -51,17 +160,30 @@ export async function DbUtilsClose(): Promise<void> {
   database = null;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getSqliteStatement(sql: string): any {
+  const cached = sqliteStatementCache.get(sql);
+  if (cached) {
+    sqliteStatementCache.delete(sql);
+    sqliteStatementCache.set(sql, cached);
+    return cached;
+  }
+  const statement = database.prepare(sql);
+  sqliteStatementCache.set(sql, statement);
+  if (sqliteStatementCache.size > SQLITE_STATEMENT_CACHE_MAX) {
+    const oldest = sqliteStatementCache.keys().next().value;
+    if (oldest !== undefined) {
+      sqliteStatementCache.delete(oldest);
+    }
+  }
+  return statement;
+}
+
 /**
- * Convert SQLite ? placeholders to PostgreSQL $1, $2, ... numbering.
- *
- * This is a plain textual rewrite: it is not SQL-aware and every "?" is
- * treated as a placeholder, including one inside a string literal or the
- * PostgreSQL JSON "?" operator. SQL passed through this helper must therefore
- * never contain a literal "?".
+ * Number of SQLite prepared statements currently cached. Used by unit tests.
  */
-export function convertToPostgresPlaceholders(sql: string): string {
-  let paramIndex = 1;
-  return sql.replace(/\?/g, () => `$${paramIndex++}`);
+export function DbUtilsPreparedStatementCacheSizeGet(): number {
+  return sqliteStatementCache.size;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,7 +297,7 @@ export function DbUtilsExecSQL(
     });
   } else {
     return runSerialized(async () => {
-      const stmt = database.prepare(sql);
+      const stmt = getSqliteStatement(sql);
       const result = stmt.run(...params);
       return result.changes;
     });
@@ -209,7 +331,7 @@ export function DbUtilsQuerySQL(
     });
   } else {
     return runSerialized(async () => {
-      const stmt = database.prepare(sql);
+      const stmt = getSqliteStatement(sql);
       return stmt.all(...params);
     });
   }

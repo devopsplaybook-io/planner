@@ -135,6 +135,7 @@ describe("TaskImproveText", () => {
         headers: expect.objectContaining({
           Authorization: "Bearer test-key",
         }),
+        timeout: 60000,
       }),
     );
   });
@@ -160,5 +161,45 @@ describe("TaskImproveText", () => {
     await expect(TaskImproveText("Old title", "Old description")).rejects.toThrow(
       "bad request",
     );
+  });
+
+  it("should retry a 503 failure and return the improved text", async () => {
+    jest.useFakeTimers();
+    mockAxios.isAxiosError.mockImplementation(
+      (error: unknown) =>
+        Boolean((error as { isAxiosError?: boolean })?.isAxiosError),
+    );
+    const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0);
+    mockAxios.post
+      .mockRejectedValueOnce(
+        Object.assign(new Error("upstream"), {
+          isAxiosError: true,
+          response: { status: 503 },
+        }),
+      )
+      .mockResolvedValueOnce({
+        data: {
+          choices: [
+            {
+              message: {
+                content:
+                  '{"title": "Retried title", "description": "Retried description"}',
+              },
+            },
+          ],
+        },
+      });
+    try {
+      const pending = TaskImproveText("Old title", "Old description");
+      await jest.advanceTimersByTimeAsync(10000);
+      await expect(pending).resolves.toEqual({
+        title: "Retried title",
+        description: "Retried description",
+      });
+      expect(mockAxios.post).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+      randomSpy.mockRestore();
+    }
   });
 });
