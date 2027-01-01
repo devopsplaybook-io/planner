@@ -191,6 +191,19 @@ describe("RunMigrations (fresh database)", () => {
     expect(applied.filter((f: string) => f === "init-0027.sql")).toHaveLength(1);
     expect(applied).toContain("init-0029.sql");
     expect(applied.filter((f: string) => f === "init-0029.sql")).toHaveLength(1);
+    expect(applied).toContain("init-0031.sql");
+    expect(applied.filter((f: string) => f === "init-0031.sql")).toHaveLength(1);
+  });
+
+  it("should add the auth finder indexes of init-0031", async () => {
+    const apiKeyIndexes = (
+      await DbUtilsQuerySQL("PRAGMA index_list(api_keys)")
+    ).map((i) => i.name as string);
+    expect(apiKeyIndexes).toContain("idx_api_keys_keyHash");
+    const loginCodeIndexes = (
+      await DbUtilsQuerySQL("PRAGMA index_list(users_login_codes)")
+    ).map((i) => i.name as string);
+    expect(loginCodeIndexes).toContain("users_login_codes_previous_code_hash");
   });
 
   it("should add the voice inbox and long-form schema of init-0029", async () => {

@@ -43,7 +43,7 @@ variables cover the rest of the configuration, notably:
 
 - `CONFIG_FILE` — path to `config.json` (defaults to `../config.json`).
 - `DATA_DIR` (default `/data`), `TMP_DIR` (default `/tmp`), `DEV_MODE`.
-- `JWT_KEY`, `JWT_VALIDITY_DURATION`, `ATTACHMENT_MAX_SIZE`.
+- `JWT_KEY`, `JWT_VALIDITY_DURATION`, `JWT_SESSION_MAX_DURATION`, `TRUST_PROXY`, `ATTACHMENT_MAX_SIZE`.
 - `DATABASE_POSTGRES_*` — host, port, database, user and password for PostgreSQL.
 - `LLM_API_URL`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_RECOMMENDATION_*`.
 - `STT_*`, `DICTATION_*` — dictation engine and limits.

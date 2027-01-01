@@ -1,5 +1,4 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import * as crypto from "crypto";
 import * as jwt from "jsonwebtoken";
 import {
   AUTH_USER_CACHE_TTL_MS,
@@ -12,6 +11,8 @@ import {
   AuthGetCredentialSession,
   AuthGetInteractiveSession,
   AuthRateLimitKey,
+  AuthMustBeInteractive,
+  AuthMustBeAdminInteractive,
 } from "../users/Auth";
 import { User } from "../model/User";
 
@@ -40,6 +41,7 @@ const mockApiKeysDataGetByKey = ApiKeysDataGetByKey as jest.Mock;
 const mockConfig = {
   JWT_KEY: "test-key",
   JWT_VALIDITY_DURATION: 3600,
+  JWT_SESSION_MAX_DURATION: 3600 * 24 * 90,
 } as any;
 
 function makeUser(overrides: Partial<User> = {}): User {
@@ -89,6 +91,51 @@ describe("Auth", () => {
         expect.objectContaining({ tv: 4 }),
         "test-key",
       );
+    });
+
+    it("should record sessionStartedAt and cap exp at the session max", async () => {
+      const user = makeUser();
+      const now = Math.floor(Date.now() / 1000);
+      await AuthGenerateJWT(user);
+      const payload = (mockJwt.sign as jest.Mock).mock.calls[0][0];
+      expect(payload.sessionStartedAt).toBeGreaterThanOrEqual(now);
+      expect(payload.sessionStartedAt).toBeLessThanOrEqual(now + 1);
+      expect(payload.exp).toBeLessThanOrEqual(
+        payload.sessionStartedAt + mockConfig.JWT_SESSION_MAX_DURATION,
+      );
+
+      const previousMax = mockConfig.JWT_SESSION_MAX_DURATION;
+      mockConfig.JWT_SESSION_MAX_DURATION = 100;
+      try {
+        await AuthGenerateJWT(user);
+        const capped = (mockJwt.sign as jest.Mock).mock.calls[1][0];
+        expect(capped.exp).toBe(capped.sessionStartedAt + 100);
+      } finally {
+        mockConfig.JWT_SESSION_MAX_DURATION = previousMax;
+      }
+    });
+
+    it("should keep a past sessionStartedAt and shorten exp", async () => {
+      const user = makeUser();
+      const previousMax = mockConfig.JWT_SESSION_MAX_DURATION;
+      mockConfig.JWT_SESSION_MAX_DURATION = 100;
+      try {
+        const startedAt = Math.floor(Date.now() / 1000) - 50;
+        await AuthGenerateJWT(user, startedAt);
+        const payload = (mockJwt.sign as jest.Mock).mock.calls[0][0];
+        expect(payload.sessionStartedAt).toBe(startedAt);
+        expect(payload.exp).toBe(startedAt + 100);
+      } finally {
+        mockConfig.JWT_SESSION_MAX_DURATION = previousMax;
+      }
+    });
+
+    it("should never move sessionStartedAt into the future", async () => {
+      const user = makeUser();
+      const now = Math.floor(Date.now() / 1000);
+      await AuthGenerateJWT(user, now + 3600);
+      const payload = (mockJwt.sign as jest.Mock).mock.calls[0][0];
+      expect(payload.sessionStartedAt).toBeLessThanOrEqual(now + 1);
     });
   });
 
@@ -427,6 +474,121 @@ describe("Auth", () => {
         await AuthGetCredentialSession({ headers: { authorization: "Bearer t" } } as any),
       ).toBeNull();
     });
+
+    it("should expose sessionStartedAt for tokens that carry it", async () => {
+      const startedAt = Math.floor(Date.now() / 1000) - 100;
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({
+        userId: "user-1",
+        tv: 0,
+        sessionStartedAt: startedAt,
+      });
+      mockUsersDataGet.mockResolvedValue(makeUser());
+      const session = await AuthGetCredentialSession({
+        headers: { authorization: "Bearer token" },
+      } as any);
+
+      expect(session?.sessionStartedAt).toBe(startedAt);
+    });
+
+    it("should reject a token whose session exceeded the absolute cap", async () => {
+      mockUsersDataGet.mockResolvedValue(makeUser());
+      const startedAt =
+        Math.floor(Date.now() / 1000) -
+        mockConfig.JWT_SESSION_MAX_DURATION -
+        10;
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({
+        userId: "user-1",
+        tv: 0,
+        sessionStartedAt: startedAt,
+      });
+
+      expect(
+        await AuthGetCredentialSession({
+          headers: { authorization: "Bearer token" },
+        } as any),
+      ).toBeNull();
+    });
+
+    it("should omit sessionStartedAt for API keys", async () => {
+      mockApiKeysDataGetByKey.mockResolvedValue({ userId: "user-1" });
+      mockUsersDataGet.mockResolvedValue(makeUser());
+      const session = await AuthGetCredentialSession({
+        headers: { "x-api-key": "pk_valid" },
+      } as any);
+      expect(session?.credentialType).toBe("apiKey");
+      expect(session?.sessionStartedAt).toBeUndefined();
+    });
+  });
+
+  describe("AuthMustBeInteractive and AuthMustBeAdminInteractive", () => {
+    it("should answer 401 for anonymous callers", async () => {
+      for (const helper of [
+        AuthMustBeInteractive,
+        AuthMustBeAdminInteractive,
+      ]) {
+        const res = makeRes();
+        expect(
+          await helper({ headers: {} } as any, res as any),
+        ).toBeNull();
+        expect(res.status).toHaveBeenCalledWith(401);
+        expect(res.send).toHaveBeenCalledWith({ error: "Access Denied" });
+      }
+    });
+
+    it("should answer 403 for API-key callers even when admin", async () => {
+      mockApiKeysDataGetByKey.mockResolvedValue({ userId: "admin-1" });
+      mockUsersDataGet.mockResolvedValue(
+        makeUser({ id: "admin-1", role: "admin" }),
+      );
+
+      for (const helper of [
+        AuthMustBeInteractive,
+        AuthMustBeAdminInteractive,
+      ]) {
+        const res = makeRes();
+        expect(
+          await helper({ headers: { "x-api-key": "pk_valid" } } as any, res as any),
+        ).toBeNull();
+        expect(res.status).toHaveBeenCalledWith(403);
+      }
+    });
+
+    it("should answer 403 for a non-admin interactive session on admin helper", async () => {
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({ userId: "user-1", tv: 0 });
+      mockUsersDataGet.mockResolvedValue(makeUser({ role: "user" }));
+
+      const userRes = makeRes();
+      const userSession = await AuthMustBeInteractive(
+        { headers: { authorization: "Bearer token" } } as any,
+        userRes as any,
+      );
+      expect(userSession?.userId).toBe("user-1");
+      expect(userRes.status).not.toHaveBeenCalled();
+
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({ userId: "user-1", tv: 0 });
+      const adminRes = makeRes();
+      expect(
+        await AuthMustBeAdminInteractive(
+          { headers: { authorization: "Bearer token" } } as any,
+          adminRes as any,
+        ),
+      ).toBeNull();
+      expect(adminRes.status).toHaveBeenCalledWith(403);
+    });
+
+    it("should pass for an admin interactive session", async () => {
+      (mockJwt.verify as jest.Mock).mockReturnValueOnce({ userId: "admin-1", tv: 0 });
+      mockUsersDataGet.mockResolvedValue(
+        makeUser({ id: "admin-1", role: "admin" }),
+      );
+      const res = makeRes();
+      const session = await AuthMustBeAdminInteractive(
+        { headers: { authorization: "Bearer token" } } as any,
+        res as any,
+      );
+      expect(session?.role).toBe("admin");
+      expect(res.status).not.toHaveBeenCalled();
+    });
   });
 
   describe("AuthGetInteractiveSession", () => {
@@ -470,37 +632,49 @@ describe("Auth", () => {
   });
 
   describe("AuthRateLimitKey", () => {
-    it("should key by user id for a verifiable JWT", () => {
+    it("should key by user id for a verifiable JWT", async () => {
       (mockJwt.verify as jest.Mock).mockReturnValueOnce({
         userId: "user-1",
         tv: 0,
       });
+      mockUsersDataGet.mockResolvedValue(makeUser());
       expect(
-        AuthRateLimitKey({
+        await AuthRateLimitKey({
           headers: { authorization: "Bearer some-token" },
           ip: "1.2.3.4",
         }),
       ).toBe("user:user-1");
     });
 
-    it("should key by hashed API key when no valid JWT is present", () => {
-      (mockJwt.verify as jest.Mock).mockImplementationOnce(() => {
-        throw new Error("invalid");
-      });
-      const key = AuthRateLimitKey({
-        headers: { "x-api-key": "pk_secret" },
+    it("should key by resolved user id for API keys (rotation keeps the bucket)", async () => {
+      mockApiKeysDataGetByKey.mockResolvedValue({ userId: "user-1" });
+      mockUsersDataGet.mockResolvedValue(makeUser());
+      const first = await AuthRateLimitKey({
+        headers: { "x-api-key": "pk_secret_one" },
         ip: "1.2.3.4",
       });
-      expect(key).toBe(
-        "key:" + crypto.createHash("sha256").update("pk_secret").digest("hex"),
-      );
-      expect(key).not.toContain("pk_secret");
+      const second = await AuthRateLimitKey({
+        headers: { "x-api-key": "pk_secret_two" },
+        ip: "9.9.9.9",
+      });
+      expect(first).toBe("user:user-1");
+      expect(second).toBe("user:user-1");
+      expect(first).not.toContain("pk_secret_one");
     });
 
-    it("should fall back to the client IP without any credential", () => {
-      expect(AuthRateLimitKey({ headers: {}, ip: "1.2.3.4" })).toBe(
-        "ip:1.2.3.4",
-      );
+    it("should fall back to the client IP for an invalid API key", async () => {
+      mockApiKeysDataGetByKey.mockResolvedValue(null);
+      const key = await AuthRateLimitKey({
+        headers: { "x-api-key": "pk_unknown" },
+        ip: "1.2.3.4",
+      });
+      expect(key).toBe("ip:1.2.3.4");
+    });
+
+    it("should fall back to the client IP without any credential", async () => {
+      expect(
+        await AuthRateLimitKey({ headers: {}, ip: "1.2.3.4" }),
+      ).toBe("ip:1.2.3.4");
     });
   });
 });

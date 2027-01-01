@@ -45,6 +45,76 @@ export function ParseLanguageList(
   return languages.length > 0 ? languages : [...fallback];
 }
 
+/**
+ * Parses the TRUST_PROXY setting into the Fastify `trustProxy` option:
+ * false/true shortcuts or a list of trusted proxy addresses/subnets. Exported
+ * for tests.
+ */
+export function ParseTrustProxy(value: unknown): boolean | string[] {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  const normalized = (Array.isArray(value) ? value.join(",") : String(value ?? ""))
+    .trim()
+    .toLowerCase();
+  if (["", "false", "off", "none", "no", "0"].includes(normalized)) {
+    return false;
+  }
+  if (["true", "on", "yes", "1"].includes(normalized)) {
+    return true;
+  }
+  const list = normalized
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return list.length > 0 ? list : false;
+}
+
+/**
+ * Settings read once at startup (at Fastify creation, at route registration
+ * or cached by the login-code library) and therefore not applied by a
+ * configuration reload. Changing one logs a warning; a restart is required.
+ */
+export const CONFIG_STARTUP_ONLY_FIELDS: string[] = [
+  "API_PORT",
+  "DATABASE_TYPE",
+  "DATA_DIR",
+  "TMP_DIR",
+  "DEV_MODE",
+  "CORS_POLICY_ORIGIN",
+  "ATTACHMENT_MAX_SIZE",
+  "TRUST_PROXY",
+  "LOGIN_CODE_ENABLED",
+  "LOGIN_CODE_TTL_SECONDS",
+  "LOGIN_CODE_ROTATION_SECONDS",
+  "LOGIN_CODE_GRACE_SECONDS",
+  "LOGIN_CODE_POLL_INTERVAL_MS",
+  "LOGIN_CODE_MAX_ATTEMPTS",
+  "LOGIN_CODE_MAX_PENDING",
+  "LOGIN_CODE_RATE_LIMIT_CREATE_MAX",
+  "LOGIN_CODE_RATE_LIMIT_POLL_MAX",
+  "LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX",
+  "LOGIN_CODE_RATE_LIMIT_APPROVE_MAX",
+  "LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS",
+  "LOGIN_CODE_APPROVE_REQUIRE_PASSWORD",
+  "RATE_LIMIT_LLM_IMPROVE_MAX",
+  "RATE_LIMIT_LLM_REGENERATE_MAX",
+  "RATE_LIMIT_DICTATION_MAX",
+  "RATE_LIMIT_DICTATION_IMPORT_MAX",
+  "RATE_LIMIT_DICTATION_ASK_MAX",
+];
+
+const SESSION_MAX_DURATION_DEFAULT = 3600 * 24 * 90;
+
+/** Parses the absolute session cap; invalid values fall back to 90 days. */
+function parseSessionMaxDuration(value: unknown): number {
+  const parsed = parseInt(String(value));
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return SESSION_MAX_DURATION_DEFAULT;
+  }
+  return parsed;
+}
+
 function clampInteger(
   value: unknown,
   min: number,
@@ -80,16 +150,27 @@ function getDevelopmentJwtKey(): string {
 
 export class Config {
   public CONFIG_FILE: string;
+  /** startup-only */
   public DATA_DIR: string;
+  /** startup-only */
   public TMP_DIR: string;
+  /** startup-only */
   public DEV_MODE: boolean;
 
   public APPLICATION_TITLE: string;
+  /** startup-only */
   public API_PORT: number;
+  /** startup-only */
   public CORS_POLICY_ORIGIN: string;
   public JWT_KEY: string;
-  public DATABASE_TYPE: string;
   public JWT_VALIDITY_DURATION: number;
+  /** Absolute session cap (seconds); never below JWT_VALIDITY_DURATION. */
+  public JWT_SESSION_MAX_DURATION: number;
+  /** `trustProxy` setting passed to Fastify (see ParseTrustProxy). startup-only */
+  public TRUST_PROXY: string;
+  /** startup-only */
+  public DATABASE_TYPE: string;
+  /** startup-only */
   public ATTACHMENT_MAX_SIZE: number;
 
   // LLM Recommendation
@@ -100,7 +181,9 @@ export class Config {
   public LLM_RECOMMENDATION_SCHEDULE_CRON: string;
 
   // Rate limits (per user, per hour) for the LLM-backed endpoints
+  /** startup-only */
   public RATE_LIMIT_LLM_IMPROVE_MAX: number;
+  /** startup-only */
   public RATE_LIMIT_LLM_REGENERATE_MAX: number;
 
   // Dictation (voice to text)
@@ -120,6 +203,7 @@ export class Config {
   public DICTATION_ESTIMATED_RTF: number;
   public DICTATION_MAX_DURATION_SECONDS: number;
   public DICTATION_MAX_UPLOAD_MB: number;
+  /** startup-only */
   public RATE_LIMIT_DICTATION_MAX: number;
   /** Max vocabulary terms injected into the STT initial prompt */
   public DICTATION_HOTWORDS_MAX: number;
@@ -129,7 +213,7 @@ export class Config {
   public DICTATION_CONFIDENCE_THRESHOLD: number;
   /** Max stored custom command phrases per user */
   public DICTATION_PHRASES_MAX: number;
-  /** Per-user hourly limit of read-only questions */
+  /** Per-user hourly limit of read-only questions. startup-only */
   public RATE_LIMIT_DICTATION_ASK_MAX: number;
   /** Hard timeout of the optional answer-phrasing LLM call */
   public DICTATION_ASK_TIMEOUT_MS: number;
@@ -146,7 +230,7 @@ export class Config {
   public DICTATION_AUDIO_RETENTION_DAYS: number;
   /** Global kill switch for the "dictation ready" push notification */
   public DICTATION_NOTIFY_READY: boolean;
-  /** Per-user hourly limit of long-form imports */
+  /** Per-user hourly limit of long-form imports. startup-only */
   public RATE_LIMIT_DICTATION_IMPORT_MAX: number;
 
   // Web Push Notifications
@@ -158,7 +242,7 @@ export class Config {
   public WEB_PUSH_VAPID_PUBLIC_KEY: string;
   public WEB_PUSH_VAPID_PRIVATE_KEY: string;
 
-  // Login with a code (cross-device sign-in)
+  // Login with a code (cross-device sign-in) — all startup-only
   public LOGIN_CODE_ENABLED: boolean;
   public LOGIN_CODE_TTL_SECONDS: number;
   public LOGIN_CODE_ROTATION_SECONDS: number;
@@ -169,6 +253,8 @@ export class Config {
   public LOGIN_CODE_APPROVE_REQUIRE_PASSWORD: boolean;
   public LOGIN_CODE_RATE_LIMIT_CREATE_MAX: number;
   public LOGIN_CODE_RATE_LIMIT_POLL_MAX: number;
+  /** Per-IP cap on login-code poll requests. startup-only */
+  public LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: number;
   public LOGIN_CODE_RATE_LIMIT_APPROVE_MAX: number;
   public LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS: number;
 
@@ -186,6 +272,8 @@ export class Config {
     this.JWT_KEY = "";
     this.DATABASE_TYPE = "sqlite";
     this.JWT_VALIDITY_DURATION = 3600 * 24 * 30;
+    this.JWT_SESSION_MAX_DURATION = 3600 * 24 * 90;
+    this.TRUST_PROXY = "loopback,linklocal,uniquelocal";
     this.ATTACHMENT_MAX_SIZE = 10;
     this.LLM_API_KEY = "";
     this.LLM_API_URL = "https://api.deepseek.com/chat/completions";
@@ -244,6 +332,7 @@ export class Config {
     this.LOGIN_CODE_APPROVE_REQUIRE_PASSWORD = false;
     this.LOGIN_CODE_RATE_LIMIT_CREATE_MAX = 10;
     this.LOGIN_CODE_RATE_LIMIT_POLL_MAX = 120;
+    this.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX = 120;
     this.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX = 10;
     this.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS = 60;
   }
@@ -259,15 +348,39 @@ export class Config {
       : !!this.STT_API_URL && !!this.STT_API_KEY && !!this.STT_MODEL;
   }
 
+  /**
+   * Reloads the configuration from disk and environment. The new values are
+   * assembled and validated on a private snapshot first and published with a
+   * single Object.assign, so a failing reload (for example a missing JWT_KEY)
+   * never leaves the running configuration half-updated.
+   */
   public async reload(): Promise<void> {
     const config = await fs.readJson(this.CONFIG_FILE);
+    const next = Object.create(this) as Config;
+    next.applySnapshot(config);
+    const changedStartupOnly = CONFIG_STARTUP_ONLY_FIELDS.filter(
+      (field) => this[field] !== next[field],
+    );
+    Object.assign(this, next);
+    for (const field of changedStartupOnly) {
+      console.warn(
+        `[Config] ${field} changed but is only applied at startup; restart required`,
+      );
+    }
+  }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  applySnapshot(config: any): void {
     this.APPLICATION_TITLE = config.APPLICATION_TITLE || "Planner";
     this.API_PORT = config.API_PORT || 8080;
     this.CORS_POLICY_ORIGIN = config.CORS_POLICY_ORIGIN || "";
     this.JWT_KEY = config.JWT_KEY || "";
     this.DATABASE_TYPE = config.DATABASE_TYPE || "sqlite";
     this.JWT_VALIDITY_DURATION = config.JWT_VALIDITY_DURATION || 3600 * 24 * 30;
+    this.JWT_SESSION_MAX_DURATION = parseSessionMaxDuration(
+      config.JWT_SESSION_MAX_DURATION,
+    );
+    this.TRUST_PROXY = config.TRUST_PROXY ?? "loopback,linklocal,uniquelocal";
     this.ATTACHMENT_MAX_SIZE = config.ATTACHMENT_MAX_SIZE || 10;
     this.LLM_API_KEY = config.LLM_API_KEY || "";
     this.LLM_API_URL =
@@ -412,6 +525,12 @@ export class Config {
       config.LOGIN_CODE_RATE_LIMIT_CREATE_MAX ?? 10;
     this.LOGIN_CODE_RATE_LIMIT_POLL_MAX =
       config.LOGIN_CODE_RATE_LIMIT_POLL_MAX ?? 120;
+    this.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX = clampInteger(
+      config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX,
+      1,
+      10000,
+      120,
+    );
     this.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX =
       config.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX ?? 10;
     this.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS =
@@ -432,6 +551,14 @@ export class Config {
     if (process.env.JWT_VALIDITY_DURATION) {
       this.JWT_VALIDITY_DURATION =
         parseInt(process.env.JWT_VALIDITY_DURATION) || this.JWT_VALIDITY_DURATION;
+    }
+    if (process.env.JWT_SESSION_MAX_DURATION) {
+      this.JWT_SESSION_MAX_DURATION = parseSessionMaxDuration(
+        process.env.JWT_SESSION_MAX_DURATION,
+      );
+    }
+    if (process.env.TRUST_PROXY !== undefined) {
+      this.TRUST_PROXY = process.env.TRUST_PROXY;
     }
     if (process.env.ATTACHMENT_MAX_SIZE) {
       this.ATTACHMENT_MAX_SIZE =
@@ -720,6 +847,15 @@ export class Config {
       "LOGIN_CODE_RATE_LIMIT_POLL_MAX",
       this.LOGIN_CODE_RATE_LIMIT_POLL_MAX,
     );
+    this.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX = clampInteger(
+      loginCodeEnvInt(
+        "LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX",
+        this.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX,
+      ),
+      1,
+      10000,
+      120,
+    );
     this.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX = loginCodeEnvInt(
       "LOGIN_CODE_RATE_LIMIT_APPROVE_MAX",
       this.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX,
@@ -727,6 +863,13 @@ export class Config {
     this.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS = loginCodeEnvInt(
       "LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS",
       this.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS,
+    );
+
+    // The absolute session cap can never be shorter than one issued token's
+    // validity, otherwise fresh sessions would expire immediately.
+    this.JWT_SESSION_MAX_DURATION = Math.max(
+      this.JWT_VALIDITY_DURATION,
+      this.JWT_SESSION_MAX_DURATION,
     );
 
     // Never sign tokens with an empty or publicly known JWT secret: such

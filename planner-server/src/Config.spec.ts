@@ -1,7 +1,7 @@
 import * as fs from "fs-extra";
 import * as path from "path";
 import * as os from "os";
-import { Config, ParseLanguageList } from "./Config";
+import { Config, ParseLanguageList, ParseTrustProxy } from "./Config";
 
 describe("Config", () => {
   describe("constructor defaults", () => {
@@ -28,14 +28,11 @@ describe("Config", () => {
       expect(config.CORS_POLICY_ORIGIN).toBe("");
       expect(config.JWT_KEY).toBe("");
       expect(config.DATABASE_TYPE).toBe("sqlite");
-      // Literal effective value (30 days) from the session policy doc. This
-      // app has no absolute cap: Auth signs exp = now + validity and the
-      // config exposes no JWT_SESSION_MAX_DURATION.
+      // Literal effective values (30 days sliding, 90 days absolute cap) from
+      // the session policy doc.
       expect(config.JWT_VALIDITY_DURATION).toBe(2592000);
-      expect(
-        (config as unknown as Record<string, unknown>)
-          .JWT_SESSION_MAX_DURATION,
-      ).toBeUndefined();
+      expect(config.JWT_SESSION_MAX_DURATION).toBe(7776000);
+      expect(config.TRUST_PROXY).toBe("loopback,linklocal,uniquelocal");
       expect(config.ATTACHMENT_MAX_SIZE).toBe(10);
       expect(config.LLM_API_KEY).toBe("");
       expect(config.LLM_API_URL).toBe(
@@ -82,6 +79,7 @@ describe("Config", () => {
       expect(config.LOGIN_CODE_APPROVE_REQUIRE_PASSWORD).toBe(false);
       expect(config.LOGIN_CODE_RATE_LIMIT_CREATE_MAX).toBe(10);
       expect(config.LOGIN_CODE_RATE_LIMIT_POLL_MAX).toBe(120);
+      expect(config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(120);
       expect(config.LOGIN_CODE_RATE_LIMIT_APPROVE_MAX).toBe(10);
       expect(config.LOGIN_CODE_RATE_LIMIT_WINDOW_SECONDS).toBe(60);
     });
@@ -395,6 +393,126 @@ describe("Config", () => {
       const config = await writeConfig({ JWT_KEY: "file-secret" });
       expect(config.JWT_KEY).toBe("env-secret");
     });
+
+    it("should read the trust proxy, session cap and poll IP limit from the file", async () => {
+      process.env.DEV_MODE = "true";
+      const config = await writeConfig({
+        JWT_KEY: "k",
+        TRUST_PROXY: "false",
+        JWT_VALIDITY_DURATION: 3600,
+        JWT_SESSION_MAX_DURATION: 7200,
+        LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: 42,
+      });
+      expect(config.TRUST_PROXY).toBe("false");
+      expect(config.JWT_SESSION_MAX_DURATION).toBe(7200);
+      expect(config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(42);
+    });
+
+    it("should let env variables override the trust proxy, session cap and poll IP limit", async () => {
+      process.env.DEV_MODE = "true";
+      process.env.TRUST_PROXY = "loopback";
+      process.env.JWT_SESSION_MAX_DURATION = "999999";
+      process.env.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX = "7";
+      const config = await writeConfig({
+        JWT_KEY: "k",
+        TRUST_PROXY: "false",
+        JWT_VALIDITY_DURATION: 3600,
+        JWT_SESSION_MAX_DURATION: 7200,
+        LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: 42,
+      });
+      expect(config.TRUST_PROXY).toBe("loopback");
+      expect(config.JWT_SESSION_MAX_DURATION).toBe(999999);
+      expect(config.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(7);
+
+      // An explicitly empty env value disables trustProxy.
+      process.env.TRUST_PROXY = "";
+      const empty = await writeConfig({ JWT_KEY: "k", TRUST_PROXY: "loopback" });
+      expect(empty.TRUST_PROXY).toBe("");
+    });
+
+    it("should clamp the session cap to at least the sliding validity", async () => {
+      process.env.DEV_MODE = "true";
+      const clamped = await writeConfig({
+        JWT_KEY: "k",
+        JWT_VALIDITY_DURATION: 3600,
+        JWT_SESSION_MAX_DURATION: 60,
+      });
+      expect(clamped.JWT_SESSION_MAX_DURATION).toBe(3600);
+
+      for (const invalid of [0, -5, "not-a-number"]) {
+        const fallback = await writeConfig({
+          JWT_KEY: "k",
+          JWT_SESSION_MAX_DURATION: invalid,
+        });
+        expect(fallback.JWT_SESSION_MAX_DURATION).toBe(7776000);
+      }
+    });
+
+    it("should clamp the login-code poll IP limit", async () => {
+      process.env.DEV_MODE = "true";
+      const low = await writeConfig({
+        JWT_KEY: "k",
+        LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: 0,
+      });
+      expect(low.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(1);
+      const high = await writeConfig({
+        JWT_KEY: "k",
+        LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX: 999999,
+      });
+      expect(high.LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX).toBe(10000);
+    });
+
+    it("should keep the previous configuration when a reload is invalid", async () => {
+      delete process.env.DEV_MODE;
+      delete process.env.JWT_KEY;
+      const config = await writeConfig({
+        JWT_KEY: "good-secret",
+        API_PORT: 8081,
+      });
+      await fs.writeJson(process.env.CONFIG_FILE, {
+        JWT_KEY: "",
+        API_PORT: 9999,
+        APPLICATION_TITLE: "Broken",
+      });
+
+      await expect(config.reload()).rejects.toThrow(/JWT_KEY/);
+
+      expect(config.JWT_KEY).toBe("good-secret");
+      expect(config.API_PORT).toBe(8081);
+      expect(config.APPLICATION_TITLE).toBe("Planner");
+    });
+
+    it("should warn when a startup-only setting changes on reload", async () => {
+      process.env.DEV_MODE = "true";
+      const config = await writeConfig({ JWT_KEY: "k", API_PORT: 8080 });
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await fs.writeJson(process.env.CONFIG_FILE, {
+          JWT_KEY: "k",
+          API_PORT: 9090,
+        });
+        await config.reload();
+
+        expect(config.API_PORT).toBe(9090);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "API_PORT changed but is only applied at startup",
+          ),
+        );
+
+        warn.mockClear();
+        await fs.writeJson(process.env.CONFIG_FILE, {
+          JWT_KEY: "k",
+          API_PORT: 9090,
+          APPLICATION_TITLE: "Renamed",
+        });
+        await config.reload();
+        expect(config.APPLICATION_TITLE).toBe("Renamed");
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   describe("IsDictationSttConfigured", () => {    it("should require the url, key and model in external mode", () => {
@@ -430,6 +548,48 @@ describe("Config", () => {
       config.STT_API_URL = "https://stt.test";
       config.STT_API_KEY = "stt-key";
       expect(config.IsDictationSttConfigured()).toBe(true);
+    });
+  });
+
+  describe("ParseTrustProxy", () => {
+    it("should map false-y keywords and empty values to false", () => {
+      for (const value of [
+        false,
+        "",
+        "false",
+        " FALSE ",
+        "off",
+        "none",
+        "no",
+        "0",
+        ",",
+        undefined,
+      ]) {
+        expect(ParseTrustProxy(value)).toBe(false);
+      }
+    });
+
+    it("should map true-y keywords to true", () => {
+      expect(ParseTrustProxy(true)).toBe(true);
+      for (const value of ["true", "on", "yes", "1", " TRUE "]) {
+        expect(ParseTrustProxy(value)).toBe(true);
+      }
+    });
+
+    it("should parse and normalize proxy lists", () => {
+      expect(ParseTrustProxy("loopback, linklocal ,uniquelocal")).toEqual([
+        "loopback",
+        "linklocal",
+        "uniquelocal",
+      ]);
+      expect(ParseTrustProxy("127.0.0.1,,10.0.0.0/8")).toEqual([
+        "127.0.0.1",
+        "10.0.0.0/8",
+      ]);
+      expect(ParseTrustProxy(["loopback", " 10.0.0.0/8 "])).toEqual([
+        "loopback",
+        "10.0.0.0/8",
+      ]);
     });
   });
 

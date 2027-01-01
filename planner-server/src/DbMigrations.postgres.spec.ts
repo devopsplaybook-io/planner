@@ -171,6 +171,8 @@ describePostgres("RunMigrations (PostgreSQL)", () => {
     ).map((r) => r.indexname as string);
     expect(indexes).toContain("idx_users_name");
     expect(indexes).toContain("idx_settings_category");
+    expect(indexes).toContain("idx_api_keys_keyHash");
+    expect(indexes).toContain("users_login_codes_previous_code_hash");
   });
 
   it("should replay the whole chain again when the metadata record is lost", async () => {

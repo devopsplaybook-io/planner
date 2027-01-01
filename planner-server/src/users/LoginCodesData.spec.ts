@@ -63,6 +63,13 @@ describe("LoginCodesData (SQLite integration)", () => {
     config.DATA_DIR = dir;
     await DbUtilsInit(config);
     await RunMigrations();
+    // The consume query only redeems approvals by a user that still exists.
+    for (const id of ["user-1", "user-2", "user-3"]) {
+      await DbUtilsExecSQL(
+        "INSERT OR IGNORE INTO users (id, name, passwordEncrypted, role, dateCreated, tokenVersion) VALUES (?,?,?,?,?,0)",
+        [id, `user-${id}`, "x", "user", iso(0)],
+      );
+    }
   });
 
   afterAll(async () => {
@@ -152,6 +159,65 @@ describe("LoginCodesData (SQLite integration)", () => {
       approvedAt: iso(60000),
     });
     expect(afterGrace).toBe(false);
+  });
+
+  it("should refuse to consume when the approving user no longer exists", async () => {
+    await DbUtilsExecSQL(
+      "INSERT OR IGNORE INTO users (id, name, passwordEncrypted, role, dateCreated, tokenVersion) VALUES (?,?,?,?,?,0)",
+      ["approver-temp", "approver-temp", "x", "admin", iso(0)],
+    );
+    const requestTokenHash = "token-approver-gone";
+    const { id } = await createRow({
+      requestTokenHash,
+      codeHash: "code-approver-gone",
+    });
+    const store = LoginCodesDataCreateStore();
+    expect(
+      await store.approve({
+        id,
+        submittedCodeHash: "code-approver-gone",
+        now: iso(1),
+        approvedByUserId: "approver-temp",
+        approvedAt: iso(1),
+      }),
+    ).toBe(true);
+    await DbUtilsExecSQL("DELETE FROM users WHERE id = ?", ["approver-temp"]);
+
+    const consumed = await store.consume({
+      requestTokenHash,
+      consumedAt: iso(2),
+      updatedAt: iso(2),
+    });
+    expect(consumed).toBeNull();
+    const row = await store.getByRequestTokenHash(requestTokenHash);
+    expect(row.status).toBe("approved");
+    expect(row.consumedAt).toBeNull();
+  });
+
+  it("should not consume an approval by an unknown user id", async () => {
+    const requestTokenHash = "token-no-approver";
+    const { id } = await createRow({
+      requestTokenHash,
+      codeHash: "code-no-approver",
+    });
+    const store = LoginCodesDataCreateStore();
+    expect(
+      await store.approve({
+        id,
+        submittedCodeHash: "code-no-approver",
+        now: iso(1),
+        approvedByUserId: "ghost-approver",
+        approvedAt: iso(1),
+      }),
+    ).toBe(true);
+    const consumed = await store.consume({
+      requestTokenHash,
+      consumedAt: iso(2),
+      updatedAt: iso(2),
+    });
+    expect(consumed).toBeNull();
+    const row = await store.getByRequestTokenHash(requestTokenHash);
+    expect(row.status).toBe("approved");
   });
 
   it("should delete only rows older than the cutoff and honour the limit", async () => {

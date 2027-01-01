@@ -1,11 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Fastify from "fastify";
 import { FastifyInstance } from "fastify";
-import {
-  CALENDAR_ICS_MAX_EVENTS,
-  LoginRateLimiter,
-  UsersRoutes,
-} from "./UsersRoutes";
+import { CALENDAR_ICS_MAX_EVENTS, UsersRoutes } from "./UsersRoutes";
 import { ApiKey } from "../model/ApiKey";
 import { Task } from "../model/Task";
 import { User } from "../model/User";
@@ -15,6 +11,8 @@ import {
   AuthGetUserSession,
   AuthInvalidateUserCache,
   AuthMustBeAdmin,
+  AuthMustBeAdminInteractive,
+  AuthMustBeInteractive,
 } from "./Auth";
 import {
   UserPasswordCheckPassword,
@@ -23,14 +21,15 @@ import {
   UserPasswordValidate,
 } from "./UserPassword";
 import {
-  UsersDataAdd,
-  UsersDataDelete,
+  UsersDataAdminUpdate,
+  UsersDataBootstrapFirstAdmin,
+  UsersDataDeleteWithGuard,
   UsersDataGet,
   UsersDataGetByName,
   UsersDataList,
   UsersDataUpdatePassword,
-  UsersDataUpdateUser,
 } from "./UsersData";
+import { LoginRateLimiterResetAll } from "./LoginRateLimiter";
 import {
   ApiKeysDataAdd,
   ApiKeysDataDeleteByUserId,
@@ -47,6 +46,8 @@ jest.mock("./Auth", () => ({
   AuthGetUserSession: jest.fn(),
   AuthInvalidateUserCache: jest.fn(),
   AuthMustBeAdmin: jest.fn(),
+  AuthMustBeAdminInteractive: jest.fn(),
+  AuthMustBeInteractive: jest.fn(),
 }));
 
 jest.mock("./UserPassword", () => {
@@ -61,13 +62,13 @@ jest.mock("./UserPassword", () => {
 });
 
 jest.mock("./UsersData", () => ({
-  UsersDataAdd: jest.fn(),
-  UsersDataDelete: jest.fn(),
+  UsersDataAdminUpdate: jest.fn(),
+  UsersDataBootstrapFirstAdmin: jest.fn(),
+  UsersDataDeleteWithGuard: jest.fn(),
   UsersDataGet: jest.fn(),
   UsersDataGetByName: jest.fn(),
   UsersDataList: jest.fn(async () => []),
   UsersDataUpdatePassword: jest.fn(),
-  UsersDataUpdateUser: jest.fn(),
 }));
 
 jest.mock("./ApiKeysData", () => ({
@@ -92,69 +93,6 @@ function makeUser(overrides: Record<string, unknown> = {}): User {
   Object.assign(user, overrides);
   return user;
 }
-
-describe("LoginRateLimiter", () => {
-  it("should allow requests below the failure limit", () => {
-    const limiter = new LoginRateLimiter(3, 1000);
-    limiter.registerFailure("k", 0);
-    limiter.registerFailure("k", 0);
-    expect(limiter.retryAfterSeconds("k", 0)).toBe(0);
-  });
-
-  it("should block at the limit and report the retry delay", () => {
-    const limiter = new LoginRateLimiter(2, 60000);
-    limiter.registerFailure("k", 0);
-    limiter.registerFailure("k", 1000);
-    const retry = limiter.retryAfterSeconds("k", 1000);
-    expect(retry).toBeGreaterThan(0);
-    expect(retry).toBeLessThanOrEqual(60);
-  });
-
-  it("should forget failures outside the window", () => {
-    const limiter = new LoginRateLimiter(1, 1000);
-    limiter.registerFailure("k", 0);
-    expect(limiter.retryAfterSeconds("k", 500)).toBeGreaterThan(0);
-    expect(limiter.retryAfterSeconds("k", 2000)).toBe(0);
-  });
-
-  it("should clear the key on reset (successful login)", () => {
-    const limiter = new LoginRateLimiter(1, 60000);
-    limiter.registerFailure("k", 0);
-    limiter.reset("k");
-    expect(limiter.retryAfterSeconds("k", 0)).toBe(0);
-  });
-
-  it("should keep different keys independent", () => {
-    const limiter = new LoginRateLimiter(1, 60000);
-    limiter.registerFailure("a", 0);
-    expect(limiter.retryAfterSeconds("b", 0)).toBe(0);
-  });
-
-  it("should sweep fully expired keys and keep recent ones", () => {
-    const limiter = new LoginRateLimiter(2, 1000);
-    limiter.registerFailure("old|alice", 1000);
-    limiter.registerFailure("fresh|bob", 5000);
-    expect(limiter.size()).toBe(2);
-
-    expect(limiter.sweep(4500)).toBe(1);
-    expect(limiter.size()).toBe(1);
-
-    // The fresh key was not pruned and is still usable
-    expect(limiter.retryAfterSeconds("fresh|bob", 4500)).toBe(0);
-    limiter.registerFailure("fresh|bob", 4500);
-    expect(limiter.retryAfterSeconds("fresh|bob", 4500)).toBeGreaterThan(0);
-  });
-
-  it("should keep a fresh lockout after a sweep", () => {
-    const limiter = new LoginRateLimiter(2, 60000);
-    limiter.registerFailure("ip|carol", 1000);
-    limiter.registerFailure("ip|carol", 2000);
-
-    expect(limiter.sweep(2500)).toBe(0);
-    expect(limiter.size()).toBe(1);
-    expect(limiter.retryAfterSeconds("ip|carol", 2500)).toBeGreaterThan(0);
-  });
-});
 
 describe("UsersRoutes", () => {
   let app: FastifyInstance;
@@ -181,10 +119,61 @@ describe("UsersRoutes", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    LoginRateLimiterResetAll();
     (AuthGetInteractiveSession as jest.Mock).mockResolvedValue(null);
     (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
     (AuthMustBeAdmin as jest.Mock).mockResolvedValue(undefined);
     (AuthGenerateJWT as jest.Mock).mockResolvedValue("fake-token");
+    // Mirror the real interactive helpers on top of the AuthGetUserSession
+    // mock so tests can steer them through the session mock.
+    (AuthMustBeInteractive as jest.Mock).mockImplementation(
+      async (req: any, res: any) => {
+        const session = await (AuthGetUserSession as jest.Mock)(req);
+        if (!session?.isAuthenticated) {
+          res.status(401).send({ error: "Access Denied" });
+          return null;
+        }
+        if (session.credentialType === "apiKey") {
+          res.status(403).send({ error: "Access Denied" });
+          return null;
+        }
+        return {
+          userId: session.userId,
+          userName: session.userName,
+          role: session.role,
+          credentialType: "jwt",
+        };
+      },
+    );
+    (AuthMustBeAdminInteractive as jest.Mock).mockResolvedValue(adminSession);
+    (UsersDataBootstrapFirstAdmin as jest.Mock).mockResolvedValue("created");
+    (UsersDataAdminUpdate as jest.Mock).mockImplementation(
+      async (
+        userId: string,
+        changes: { role?: "admin" | "user"; passwordEncrypted?: string },
+      ) => {
+        const user = await (UsersDataGet as jest.Mock)(userId);
+        if (!user) {
+          return { status: "not_found" };
+        }
+        if (changes.role !== undefined) {
+          user.role = changes.role;
+        }
+        if (changes.passwordEncrypted !== undefined) {
+          user.passwordEncrypted = changes.passwordEncrypted;
+        }
+        return { status: "ok", user };
+      },
+    );
+    (UsersDataDeleteWithGuard as jest.Mock).mockImplementation(
+      async (userId: string) => {
+        const user = await (UsersDataGet as jest.Mock)(userId);
+        if (!user) {
+          return "not_found";
+        }
+        return "deleted";
+      },
+    );
   });
 
   afterAll(async () => {
@@ -199,6 +188,7 @@ describe("UsersRoutes", () => {
       userName: "User",
       role: "user",
       credentialType: "jwt",
+      sessionStartedAt: 12345,
     });
     (UsersDataGet as jest.Mock).mockResolvedValue(user);
 
@@ -207,6 +197,7 @@ describe("UsersRoutes", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().token).toBe("fake-token");
     expect(UsersDataGet).toHaveBeenCalledWith("user-1");
+    expect(AuthGenerateJWT).toHaveBeenCalledWith(user, 12345);
   });
 
   it("should not mint a token from an API-key-only request", async () => {
@@ -270,6 +261,25 @@ describe("UsersRoutes", () => {
     expect(UsersDataGetByName).not.toHaveBeenCalled();
   });
 
+  it("should answer 400 for non-string name or password", async () => {
+    const badName = await app.inject({
+      method: "POST",
+      url: "/session",
+      payload: { name: 123, password: "pw" },
+    });
+    expect(badName.statusCode).toBe(400);
+    expect(badName.json().error).toBe("Missing: Name");
+
+    const badPassword = await app.inject({
+      method: "POST",
+      url: "/session",
+      payload: { name: "alice", password: 123 },
+    });
+    expect(badPassword.statusCode).toBe(400);
+    expect(badPassword.json().error).toBe("Missing: Password");
+    expect(UsersDataGetByName).not.toHaveBeenCalled();
+  });
+
   it("should answer 403 for unknown credentials without leaking which part failed", async () => {
     (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
     const res = await app.inject({
@@ -327,6 +337,37 @@ describe("UsersRoutes", () => {
     const blocked = await app.inject({ method: "POST", url: "/session", payload });
     expect(blocked.statusCode).toBe(429);
     expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+  });
+
+  it("should limit failed logins per client IP across rotating names", async () => {
+    (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
+
+    for (let i = 0; i < 30; i++) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/session",
+        remoteAddress: "10.0.0.1",
+        payload: { name: `rotating-${i}`, password: "wrong" },
+      });
+      expect(res.statusCode).toBe(403);
+    }
+
+    const blocked = await app.inject({
+      method: "POST",
+      url: "/session",
+      remoteAddress: "10.0.0.1",
+      payload: { name: "rotating-final", password: "wrong" },
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+
+    const otherIp = await app.inject({
+      method: "POST",
+      url: "/session",
+      remoteAddress: "10.0.0.2",
+      payload: { name: "rotating-final", password: "wrong" },
+    });
+    expect(otherIp.statusCode).toBe(403);
   });
 
   // ==================== CURRENT USER ====================
@@ -441,7 +482,43 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(201);
     expect(AuthMustBeAdmin).not.toHaveBeenCalled();
-    expect((UsersDataAdd as jest.Mock).mock.calls[0][0].role).toBe("admin");
+    expect(UsersDataBootstrapFirstAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "root", role: "admin" }),
+      false,
+    );
+  });
+
+  it("should create a regular user once initialized", async () => {
+    (UsersDataList as jest.Mock).mockResolvedValue([makeUser({ id: "u1" })]);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { name: "newbie", password: "password123" },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(AuthMustBeAdmin).toHaveBeenCalled();
+    expect(UsersDataBootstrapFirstAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "newbie", role: "user" }),
+      true,
+    );
+  });
+
+  it("should create an admin through bootstrap when an admin requests it", async () => {
+    (UsersDataList as jest.Mock).mockResolvedValue([makeUser({ id: "u1" })]);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { name: "second-admin", password: "password123", role: "admin" },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(UsersDataBootstrapFirstAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ role: "admin" }),
+      true,
+    );
   });
 
   it("should enforce admin rights once a user exists", async () => {
@@ -460,7 +537,7 @@ describe("UsersRoutes", () => {
     });
 
     expect(res.statusCode).toBe(403);
-    expect(UsersDataAdd).not.toHaveBeenCalled();
+    expect(UsersDataBootstrapFirstAdmin).not.toHaveBeenCalled();
   });
 
   it("should answer 400 (not 500) when the user creation body is missing", async () => {
@@ -468,7 +545,21 @@ describe("UsersRoutes", () => {
     const res = await app.inject({ method: "POST", url: "/" });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("Missing: Name");
-    expect(UsersDataAdd).not.toHaveBeenCalled();
+    expect(UsersDataBootstrapFirstAdmin).not.toHaveBeenCalled();
+  });
+
+  it("should reject an invalid role on user creation", async () => {
+    (UsersDataList as jest.Mock).mockResolvedValue([makeUser({ id: "u1" })]);
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { name: "newbie", password: "password123", role: "superuser" },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Invalid: role");
+    expect(UsersDataBootstrapFirstAdmin).not.toHaveBeenCalled();
   });
 
   it("should reject a too short password on user creation without writing", async () => {
@@ -486,13 +577,13 @@ describe("UsersRoutes", () => {
       "Invalid: Password (minimum 8 characters)",
     );
     expect(UserPasswordSetPassword).not.toHaveBeenCalled();
-    expect(UsersDataAdd).not.toHaveBeenCalled();
+    expect(UsersDataBootstrapFirstAdmin).not.toHaveBeenCalled();
   });
 
   it("should answer 409 when the username already exists", async () => {
     (UsersDataList as jest.Mock).mockResolvedValue([]);
-    (UsersDataGetByName as jest.Mock).mockResolvedValue(
-      makeUser({ id: "u1", name: "taken" }),
+    (UsersDataBootstrapFirstAdmin as jest.Mock).mockResolvedValueOnce(
+      "duplicate_name",
     );
 
     const res = await app.inject({
@@ -503,13 +594,29 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe("Username Already Exists");
-    expect(UsersDataAdd).not.toHaveBeenCalled();
+    expect(UsersDataBootstrapFirstAdmin).toHaveBeenCalled();
+  });
+
+  it("should answer 409 when another request wins the first-user bootstrap race", async () => {
+    (UsersDataList as jest.Mock).mockResolvedValue([]);
+    (UsersDataBootstrapFirstAdmin as jest.Mock).mockResolvedValueOnce(
+      "already_initialized",
+    );
+
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { name: "root", password: "password123" },
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("Already Initialized");
   });
 
   it("should answer 409 when the insert loses the unique-name race", async () => {
     (UsersDataList as jest.Mock).mockResolvedValue([]);
     (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
-    (UsersDataAdd as jest.Mock).mockRejectedValueOnce({
+    (UsersDataBootstrapFirstAdmin as jest.Mock).mockRejectedValueOnce({
       code: "SQLITE_CONSTRAINT_UNIQUE",
       message: "UNIQUE constraint failed: users.name",
     });
@@ -527,7 +634,7 @@ describe("UsersRoutes", () => {
   it("should rethrow other database errors on user creation", async () => {
     (UsersDataList as jest.Mock).mockResolvedValue([]);
     (UsersDataGetByName as jest.Mock).mockResolvedValue(null);
-    (UsersDataAdd as jest.Mock).mockRejectedValueOnce(
+    (UsersDataBootstrapFirstAdmin as jest.Mock).mockRejectedValueOnce(
       new Error("database is locked"),
     );
 
@@ -553,6 +660,21 @@ describe("UsersRoutes", () => {
     expect(res.statusCode).toBe(401);
   });
 
+  it("should answer 403 for the own-password change with an api key", async () => {
+    (AuthGetUserSession as jest.Mock).mockResolvedValue({
+      ...userSession,
+      credentialType: "apiKey",
+    });
+    const res = await app.inject({
+      method: "PUT",
+      url: "/password",
+      payload: { password: "newPassword123", passwordOld: "old" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: "Access Denied" });
+    expect(UsersDataGet).not.toHaveBeenCalled();
+  });
+
   it("should answer 403 when the old password is wrong", async () => {
     (UsersDataGet as jest.Mock).mockResolvedValue(makeUser());
     (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(false);
@@ -569,8 +691,167 @@ describe("UsersRoutes", () => {
     (UsersDataGet as jest.Mock).mockResolvedValue(makeUser());
     const res = await app.inject({ method: "PUT", url: "/password" });
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe("Missing: Password");
+    expect(res.json().error).toBe("Missing: Old Password");
     expect(UsersDataUpdatePassword).not.toHaveBeenCalled();
+  });
+
+  it("should answer 400 for non-string old or new passwords", async () => {
+    (UsersDataGet as jest.Mock).mockResolvedValue(makeUser());
+    const badOld = await app.inject({
+      method: "PUT",
+      url: "/password",
+      payload: { password: "newPassword123", passwordOld: 123 },
+    });
+    expect(badOld.statusCode).toBe(400);
+    expect(badOld.json().error).toBe("Missing: Old Password");
+
+    const badNew = await app.inject({
+      method: "PUT",
+      url: "/password",
+      payload: { password: 123, passwordOld: "old" },
+    });
+    expect(badNew.statusCode).toBe(400);
+    expect(badNew.json().error).toBe("Missing: Password");
+    expect(UserPasswordCheckPassword).not.toHaveBeenCalled();
+  });
+
+  it("should answer 401 when the session user no longer exists", async () => {
+    (UsersDataGet as jest.Mock).mockResolvedValue(null);
+    const res = await app.inject({
+      method: "PUT",
+      url: "/password",
+      payload: { password: "newPassword123", passwordOld: "old" },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+
+  it("should limit wrong old-password attempts per user across IPs", async () => {
+    const user = makeUser({ id: "user-1" });
+    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+    (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(false);
+    const payload = { password: "newPassword123", passwordOld: "wrong" };
+
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: "PUT",
+        url: "/password",
+        remoteAddress: "10.9.9.1",
+        payload,
+      });
+      expect(res.statusCode).toBe(403);
+    }
+
+    const blockedSameIp = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.9.9.1",
+      payload,
+    });
+    expect(blockedSameIp.statusCode).toBe(429);
+    expect(Number(blockedSameIp.headers["retry-after"])).toBeGreaterThan(0);
+
+    const blockedOtherIp = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.9.9.2",
+      payload,
+    });
+    expect(blockedOtherIp.statusCode).toBe(429);
+  });
+
+  it("should limit wrong old-password attempts per IP across users", async () => {
+    (UsersDataGet as jest.Mock).mockResolvedValue(makeUser());
+    (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(false);
+    const payload = { password: "newPassword123", passwordOld: "wrong" };
+
+    for (let i = 0; i < 10; i++) {
+      (AuthMustBeInteractive as jest.Mock).mockResolvedValueOnce({
+        userId: `user-${i}`,
+        userName: `User ${i}`,
+        role: "user",
+        credentialType: "jwt",
+      });
+      const res = await app.inject({
+        method: "PUT",
+        url: "/password",
+        remoteAddress: "10.8.8.1",
+        payload,
+      });
+      expect(res.statusCode).toBe(403);
+    }
+
+    (AuthMustBeInteractive as jest.Mock).mockResolvedValueOnce({
+      userId: "user-final",
+      userName: "Final",
+      role: "user",
+      credentialType: "jwt",
+    });
+    const blocked = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.8.8.1",
+      payload,
+    });
+    expect(blocked.statusCode).toBe(429);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+
+    (AuthMustBeInteractive as jest.Mock).mockResolvedValueOnce({
+      userId: "user-other-ip",
+      userName: "Other",
+      role: "user",
+      credentialType: "jwt",
+    });
+    const otherIp = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.8.8.2",
+      payload,
+    });
+    expect(otherIp.statusCode).toBe(403);
+  });
+
+  it("should reset the password limiters after a successful change", async () => {
+    const user = makeUser({ id: "user-1" });
+    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+    (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(false);
+    const payload = { password: "newPassword123", passwordOld: "old" };
+
+    for (let i = 0; i < 5; i++) {
+      const res = await app.inject({
+        method: "PUT",
+        url: "/password",
+        remoteAddress: "10.7.7.1",
+        payload,
+      });
+      expect(res.statusCode).toBe(403);
+    }
+
+    (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(true);
+    const ok = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.7.7.1",
+      payload,
+    });
+    expect(ok.statusCode).toBe(201);
+
+    (UserPasswordCheckPassword as jest.Mock).mockResolvedValue(false);
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: "PUT",
+        url: "/password",
+        remoteAddress: "10.7.7.1",
+        payload,
+      });
+      expect(res.statusCode).toBe(403);
+    }
+    const blocked = await app.inject({
+      method: "PUT",
+      url: "/password",
+      remoteAddress: "10.7.7.1",
+      payload,
+    });
+    expect(blocked.statusCode).toBe(429);
   });
 
   it("should reject a too short new password without checking the old one or writing", async () => {
@@ -628,7 +909,9 @@ describe("UsersRoutes", () => {
   it("should refuse to demote the last remaining admin", async () => {
     const onlyAdmin = makeUser({ id: "admin-2", role: "admin" });
     (UsersDataGet as jest.Mock).mockResolvedValue(onlyAdmin);
-    (UsersDataList as jest.Mock).mockResolvedValue([onlyAdmin]);
+    (UsersDataAdminUpdate as jest.Mock).mockResolvedValueOnce({
+      status: "last_admin",
+    });
 
     const res = await app.inject({
       method: "PUT",
@@ -638,14 +921,16 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("At least 1 admin must be defined");
-    expect(UsersDataUpdateUser).not.toHaveBeenCalled();
+    expect(UsersDataAdminUpdate).toHaveBeenCalledWith("admin-2", {
+      role: "user",
+      passwordEncrypted: undefined,
+    });
+    expect(AuthInvalidateUserCache).not.toHaveBeenCalled();
   });
 
   it("should allow demoting an admin when another admin remains", async () => {
     const admin = makeUser({ id: "admin-2", role: "admin" });
-    const other = makeUser({ id: "admin-3", role: "admin" });
     (UsersDataGet as jest.Mock).mockResolvedValue(admin);
-    (UsersDataList as jest.Mock).mockResolvedValue([admin, other]);
 
     const res = await app.inject({
       method: "PUT",
@@ -654,8 +939,11 @@ describe("UsersRoutes", () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(admin.role).toBe("user");
-    expect(UsersDataUpdateUser).toHaveBeenCalledWith(admin);
+    expect(res.json().user.role).toBe("user");
+    expect(UsersDataAdminUpdate).toHaveBeenCalledWith("admin-2", {
+      role: "user",
+      passwordEncrypted: undefined,
+    });
     expect(AuthInvalidateUserCache).toHaveBeenCalledWith("admin-2");
   });
 
@@ -670,10 +958,14 @@ describe("UsersRoutes", () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(UsersDataUpdateUser).toHaveBeenCalledWith(user);
+    expect(res.json().user.role).toBe("admin");
+    expect(UsersDataAdminUpdate).toHaveBeenCalledWith("user-2", {
+      role: "admin",
+      passwordEncrypted: undefined,
+    });
   });
 
-  it("should not write when the requested role is unchanged", async () => {
+  it("should pass undefined changes when the requested role is unchanged", async () => {
     const user = makeUser({ id: "user-2", role: "user" });
     (UsersDataGet as jest.Mock).mockResolvedValue(user);
 
@@ -684,7 +976,55 @@ describe("UsersRoutes", () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(UsersDataUpdateUser).not.toHaveBeenCalled();
+    expect(UsersDataAdminUpdate).toHaveBeenCalledWith("user-2", {
+      role: undefined,
+      passwordEncrypted: undefined,
+    });
+  });
+
+  it("should answer 400 for an invalid role on admin update", async () => {
+    const user = makeUser({ id: "user-2", role: "user" });
+    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: "/user-2",
+      payload: { role: "superuser" },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Invalid: role");
+    expect(UsersDataAdminUpdate).not.toHaveBeenCalled();
+  });
+
+  it("should answer 404 when the updated user no longer exists", async () => {
+    const user = makeUser({ id: "user-2", role: "user" });
+    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+    (UsersDataAdminUpdate as jest.Mock).mockResolvedValueOnce({
+      status: "not_found",
+    });
+
+    const res = await app.inject({
+      method: "PUT",
+      url: "/user-2",
+      payload: { role: "admin" },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(AuthInvalidateUserCache).not.toHaveBeenCalled();
+  });
+
+  it("should answer 404 when the target user does not exist", async () => {
+    (UsersDataGet as jest.Mock).mockResolvedValue(null);
+
+    const res = await app.inject({
+      method: "PUT",
+      url: "/missing",
+      payload: { role: "admin" },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(UsersDataAdminUpdate).not.toHaveBeenCalled();
   });
 
   it("should answer 400 (not 500) when the admin update body is missing", async () => {
@@ -695,7 +1035,7 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("Missing: body");
-    expect(UsersDataUpdateUser).not.toHaveBeenCalled();
+    expect(UsersDataAdminUpdate).not.toHaveBeenCalled();
   });
 
   it("should reject a too short password on admin update without writing", async () => {
@@ -715,13 +1055,17 @@ describe("UsersRoutes", () => {
     // The invalid password rejects the request before the role write
     expect(user.role).toBe("user");
     expect(UserPasswordSetPassword).not.toHaveBeenCalled();
-    expect(UsersDataUpdatePassword).not.toHaveBeenCalled();
-    expect(UsersDataUpdateUser).not.toHaveBeenCalled();
+    expect(UsersDataAdminUpdate).not.toHaveBeenCalled();
   });
 
   it("should set an admin-updated password when it satisfies the policy", async () => {
     const user = makeUser({ id: "user-2", role: "user" });
     (UsersDataGet as jest.Mock).mockResolvedValue(user);
+    (UserPasswordSetPassword as jest.Mock).mockImplementationOnce(
+      async (target: User) => {
+        target.passwordEncrypted = "hashed-password";
+      },
+    );
 
     const res = await app.inject({
       method: "PUT",
@@ -731,7 +1075,10 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(201);
     expect(UserPasswordSetPassword).toHaveBeenCalledWith(user, "password123");
-    expect(UsersDataUpdatePassword).toHaveBeenCalledWith(user);
+    expect(UsersDataAdminUpdate).toHaveBeenCalledWith("user-2", {
+      role: undefined,
+      passwordEncrypted: "hashed-password",
+    });
   });
 
   // ==================== ADMIN: DELETE USER ====================
@@ -740,28 +1087,28 @@ describe("UsersRoutes", () => {
     const res = await app.inject({ method: "DELETE", url: "/admin-1" });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("Cannot Delete Yourself");
+    expect(UsersDataDeleteWithGuard).not.toHaveBeenCalled();
   });
 
   it("should refuse to delete the last remaining admin", async () => {
-    const onlyAdmin = makeUser({ id: "admin-2", role: "admin" });
-    (UsersDataGet as jest.Mock).mockResolvedValue(onlyAdmin);
-    (UsersDataList as jest.Mock).mockResolvedValue([onlyAdmin]);
+    (UsersDataDeleteWithGuard as jest.Mock).mockResolvedValueOnce("last_admin");
     const res = await app.inject({ method: "DELETE", url: "/admin-2" });
     expect(res.statusCode).toBe(400);
-    expect(UsersDataDelete).not.toHaveBeenCalled();
+    expect(res.json().error).toBe("At least 1 admin must be defined");
+    expect(UsersDataDeleteWithGuard).toHaveBeenCalledWith("admin-2");
+    expect(AuthInvalidateUserCache).not.toHaveBeenCalled();
   });
 
   it("should delete another user including all related rows", async () => {
-    const user = makeUser({ id: "user-2", role: "user" });
-    (UsersDataGet as jest.Mock).mockResolvedValue(user);
+    (UsersDataDeleteWithGuard as jest.Mock).mockResolvedValueOnce("deleted");
     const res = await app.inject({ method: "DELETE", url: "/user-2" });
     expect(res.statusCode).toBe(201);
-    expect(UsersDataDelete).toHaveBeenCalledWith("user-2");
+    expect(UsersDataDeleteWithGuard).toHaveBeenCalledWith("user-2");
     expect(AuthInvalidateUserCache).toHaveBeenCalledWith("user-2");
   });
 
   it("should answer 404 when deleting a missing user", async () => {
-    (UsersDataGet as jest.Mock).mockResolvedValue(null);
+    (UsersDataDeleteWithGuard as jest.Mock).mockResolvedValueOnce("not_found");
     const res = await app.inject({ method: "DELETE", url: "/missing" });
     expect(res.statusCode).toBe(404);
   });
@@ -777,6 +1124,24 @@ describe("UsersRoutes", () => {
         .statusCode,
     ).toBe(401);
     expect((await app.inject({ method: "DELETE", url: "/api-key" })).statusCode).toBe(401);
+  });
+
+  it("should reject api-key self management with an api-key credential", async () => {
+    (AuthGetUserSession as jest.Mock).mockResolvedValue({
+      ...userSession,
+      credentialType: "apiKey",
+    });
+    const create = await app.inject({
+      method: "POST",
+      url: "/api-key",
+      payload: {},
+    });
+    expect(create.statusCode).toBe(403);
+    expect(create.json()).toEqual({ error: "Access Denied" });
+    const del = await app.inject({ method: "DELETE", url: "/api-key" });
+    expect(del.statusCode).toBe(403);
+    expect(ApiKeysDataAdd).not.toHaveBeenCalled();
+    expect(ApiKeysDataDeleteByUserId).not.toHaveBeenCalled();
   });
 
   it("should create an api key and return the full key exactly once", async () => {
@@ -802,6 +1167,18 @@ describe("UsersRoutes", () => {
       payload: { expiresAt: "garbage" },
     });
     expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Invalid: expiresAt");
+    expect(ApiKeysDataAdd).not.toHaveBeenCalled();
+  });
+
+  it("should reject an expiresAt in the past", async () => {
+    const res = await app.inject({
+      method: "POST",
+      url: "/api-key",
+      payload: { expiresAt: "2020-01-01" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Invalid: expiresAt");
     expect(ApiKeysDataAdd).not.toHaveBeenCalled();
   });
 
@@ -809,10 +1186,10 @@ describe("UsersRoutes", () => {
     const res = await app.inject({
       method: "POST",
       url: "/api-key",
-      payload: { expiresAt: "2027-01-01" },
+      payload: { expiresAt: "2099-01-01" },
     });
     expect(res.statusCode).toBe(201);
-    expect(res.json().expiresAt).toBe("2027-01-01T00:00:00.000Z");
+    expect(res.json().expiresAt).toBe("2099-01-01T00:00:00.000Z");
   });
 
   it("should return the api key metadata masked (never the full key)", async () => {
@@ -869,6 +1246,54 @@ describe("UsersRoutes", () => {
     expect((ApiKeysDataAdd as jest.Mock).mock.calls[0][0].userId).toBe("user-2");
   });
 
+  it("should reject an invalid expiresAt on the admin api-key route", async () => {
+    (UsersDataGet as jest.Mock).mockResolvedValue(makeUser({ id: "user-2" }));
+    const res = await app.inject({
+      method: "POST",
+      url: "/user-2/api-key",
+      payload: { expiresAt: "2020-01-01" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Invalid: expiresAt");
+    expect(ApiKeysDataAdd).not.toHaveBeenCalled();
+  });
+
+  it("should reject an api-key credential on admin api-key management", async () => {
+    (AuthMustBeAdminInteractive as jest.Mock).mockImplementation(
+      async (_req: any, res: any) => {
+        res.status(403).send({ error: "Access Denied" });
+        return null;
+      },
+    );
+    const create = await app.inject({
+      method: "POST",
+      url: "/user-2/api-key",
+      payload: {},
+    });
+    expect(create.statusCode).toBe(403);
+    const del = await app.inject({ method: "DELETE", url: "/user-2/api-key" });
+    expect(del.statusCode).toBe(403);
+    expect(ApiKeysDataAdd).not.toHaveBeenCalled();
+    expect(ApiKeysDataDeleteByUserId).not.toHaveBeenCalled();
+  });
+
+  it("should answer 401 for admin api-key management without a session", async () => {
+    (AuthMustBeAdminInteractive as jest.Mock).mockImplementation(
+      async (_req: any, res: any) => {
+        res.status(401).send({ error: "Access Denied" });
+        return null;
+      },
+    );
+    const create = await app.inject({
+      method: "POST",
+      url: "/user-2/api-key",
+      payload: {},
+    });
+    expect(create.statusCode).toBe(401);
+    const del = await app.inject({ method: "DELETE", url: "/user-2/api-key" });
+    expect(del.statusCode).toBe(401);
+  });
+
   // ==================== CALENDAR FEED (ICS) ====================
   function makeTask(overrides: Record<string, unknown> = {}): Task {
     const task = new Task();
@@ -888,6 +1313,8 @@ describe("UsersRoutes", () => {
     (ApiKeysDataGetByKey as jest.Mock).mockResolvedValue(null);
     const res = await app.inject({ method: "GET", url: "/calendar.ics" });
     expect(res.statusCode).toBe(401);
+    expect(res.headers["cache-control"]).toBe("private, no-store");
+    expect(res.headers["pragma"]).toBe("no-cache");
     expect(TasksDataList).not.toHaveBeenCalled();
   });
 
@@ -915,6 +1342,8 @@ describe("UsersRoutes", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("text/calendar");
+    expect(res.headers["cache-control"]).toBe("private, no-store");
+    expect(res.headers["pragma"]).toBe("no-cache");
     const body = res.body;
     expect(body).toContain("BEGIN:VCALENDAR");
     expect(body).toContain("UID:task-1@planner");
