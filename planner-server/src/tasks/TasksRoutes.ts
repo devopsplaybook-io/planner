@@ -49,6 +49,7 @@ import {
   TaskListFilters,
   addAssignee,
   removeAssignee,
+  replaceAssignees,
   addComment,
   deleteComment,
   getComment,
@@ -622,6 +623,7 @@ export class TasksRoutes {
         dueDate?: string;
         checklist?: { text: string; done: boolean }[];
         projectId?: string;
+        assignees?: string[];
       };
     }
     fastify.put<PutTask>("/:id", async (req, res) => {
@@ -645,6 +647,7 @@ export class TasksRoutes {
         dueDate: task.dueDate || "",
         checklist: JSON.stringify(task.checklist),
         projectId: task.projectId,
+        assignees: (task.assignees || []).map((a) => a.userId),
       };
       // Cancelling (the web Cancel flow: status to Done + renamed title) is
       // a lifecycle action needing "all"; a plain edit needs "update". The
@@ -670,6 +673,7 @@ export class TasksRoutes {
       let priority: string | undefined;
       let dueDate: string | undefined;
       let checklist: ChecklistItem[] | undefined;
+      let assignees: string[] | undefined;
       try {
         if (req.body.title !== undefined) {
           title = validateTaskTitle(req.body.title);
@@ -685,6 +689,9 @@ export class TasksRoutes {
         }
         if (req.body.checklist !== undefined && req.body.checklist !== null) {
           checklist = validateTaskChecklist(req.body.checklist);
+        }
+        if (req.body.assignees !== undefined) {
+          assignees = await validateAssigneeList(req.body.assignees);
         }
       } catch (error) {
         return res.status(400).send({ error: (error as Error).message });
@@ -730,6 +737,14 @@ export class TasksRoutes {
         }
       }
       await TasksDataUpdate(task);
+      const assigneesChanged =
+        assignees !== undefined &&
+        (assignees.length !== before.assignees.length ||
+          assignees.some((id, index) => id !== before.assignees[index]));
+      if (assigneesChanged) {
+        await replaceAssignees(req.params.id, assignees);
+        task.assignees = assignees.map((userId) => ({ userId }));
+      }
       const changes: string[] = [];
       if (task.title !== before.title) changes.push("title");
       if (task.description !== before.description) changes.push("description");
@@ -740,6 +755,7 @@ export class TasksRoutes {
       if (JSON.stringify(task.checklist) !== before.checklist)
         changes.push("checklist");
       if (movedToProject) changes.push(`project: ${movedToProject.name}`);
+      if (assigneesChanged) changes.push("assignees");
       if (changes.length > 0) {
         await recordTaskUpdate(
           req.params.id,

@@ -16,6 +16,8 @@ vi.mock("../utils/api", () => ({
 
 const mockApiGet = api.get as unknown as ReturnType<typeof vi.fn>;
 const mockApiPost = api.post as unknown as ReturnType<typeof vi.fn>;
+const mockApiPut = api.put as unknown as ReturnType<typeof vi.fn>;
+const mockApiDelete = api.delete as unknown as ReturnType<typeof vi.fn>;
 
 describe("tasks store list reads", () => {
   beforeEach(() => {
@@ -161,5 +163,90 @@ describe("tasks store attachment upload", () => {
     expect(formData).toBeInstanceOf(FormData);
     expect(formData.get("file")).toBe(file);
     expect(config.params).toBeUndefined();
+  });
+});
+
+describe("tasks store current task races", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  it("ignores a stale fetchById response after a newer request", async () => {
+    let resolveFirst: (value: unknown) => void = () => {};
+    mockApiGet
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveFirst = resolve; }),
+      )
+      .mockResolvedValueOnce({ data: { id: "task-2", title: "Second" } });
+    const store = useTasksStore();
+
+    const first = store.fetchById("task-1");
+    const second = store.fetchById("task-2");
+    await second;
+    expect(store.currentTask).toEqual({ id: "task-2", title: "Second" });
+
+    resolveFirst({ data: { id: "task-1", title: "First" } });
+    await first;
+    expect(store.currentTask).toEqual({ id: "task-2", title: "Second" });
+  });
+
+  it("clearCurrentTask invalidates an in-flight fetchById", async () => {
+    let resolveFetch: (value: unknown) => void = () => {};
+    mockApiGet.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveFetch = resolve; }),
+    );
+    const store = useTasksStore();
+
+    const pending = store.fetchById("task-1");
+    store.clearCurrentTask();
+    expect(store.currentTask).toBeNull();
+    resolveFetch({ data: { id: "task-1", title: "Late" } });
+    await pending;
+    expect(store.currentTask).toBeNull();
+  });
+
+  it("clears the current task when it is removed", async () => {
+    mockApiDelete.mockResolvedValue({});
+    const store = useTasksStore();
+    store.currentTask = { id: "task-1" } as never;
+    store.tasks = [{ id: "task-1" } as never];
+    await store.remove("task-1");
+    expect(store.currentTask).toBeNull();
+    expect(store.tasks).toEqual([]);
+  });
+});
+
+describe("tasks store bulk update", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+  });
+
+  it("sends assignees in one PUT and refreshes the cached task", async () => {
+    const updated = {
+      id: "task-1",
+      title: "Renamed",
+      assignees: [{ userId: "u1" }, { userId: "u2" }],
+    };
+    mockApiPut.mockResolvedValue({ data: updated });
+    const store = useTasksStore();
+    store.tasks = [{ id: "task-1", title: "Old" } as never];
+    store.currentTask = { id: "task-1", title: "Old" } as never;
+
+    const result = await store.update("task-1", {
+      title: "Renamed",
+      assignees: ["u1", "u2"],
+    });
+
+    expect(mockApiPut).toHaveBeenCalledWith("/tasks/task-1", {
+      title: "Renamed",
+      assignees: ["u1", "u2"],
+    });
+    expect(mockApiPost).not.toHaveBeenCalled();
+    expect(mockApiDelete).not.toHaveBeenCalled();
+    expect(result).toEqual(updated);
+    expect(store.tasks[0]).toEqual(updated);
+    expect(store.currentTask).toEqual(updated);
   });
 });

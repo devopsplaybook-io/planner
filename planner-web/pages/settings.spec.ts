@@ -5,7 +5,7 @@ import { computed, defineComponent, h, inject, onMounted, ref, watch } from "vue
 
 import SettingsPage from "./settings.vue";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }));
 const fakeService = vi.hoisted(() => ({ capabilities: vi.fn() }));
 
 vi.mock("../utils/api", () => ({ default: api }));
@@ -18,6 +18,9 @@ vi.stubGlobal("computed", computed);
 vi.stubGlobal("onMounted", onMounted);
 vi.stubGlobal("inject", inject);
 vi.stubGlobal("watch", watch);
+
+const pushToast = vi.fn();
+vi.stubGlobal("useToasts", () => ({ pushToast }));
 
 const authStore = {
   isAuthenticated: true,
@@ -85,6 +88,44 @@ const AuthorizeDeviceCardStub = defineComponent({
 
 const NullStub = defineComponent({ render: () => null });
 
+const ConfirmDialogStub = defineComponent({
+  name: "ConfirmDialog",
+  props: {
+    open: { type: Boolean, default: false },
+    title: { type: String, default: "" },
+    message: { type: String, default: "" },
+    confirmLabel: { type: String, default: "Confirm" },
+    busy: { type: Boolean, default: false },
+  },
+  emits: ["confirm", "cancel"],
+  setup(props, { emit }) {
+    return () =>
+      props.open
+        ? h("div", { class: "confirm-stub" }, [
+            h("p", { class: "confirm-title" }, props.title),
+            h("p", { class: "confirm-message" }, props.message),
+            h(
+              "button",
+              {
+                class: "confirm-cancel",
+                onClick: () => emit("cancel"),
+              },
+              "Cancel",
+            ),
+            h(
+              "button",
+              {
+                class: "confirm-ok",
+                disabled: props.busy,
+                onClick: () => emit("confirm"),
+              },
+              props.confirmLabel,
+            ),
+          ])
+        : null;
+  },
+});
+
 function mountSettings() {
   return mount(SettingsPage, {
     global: {
@@ -95,7 +136,10 @@ function mountSettings() {
         AdminStatusesTab: NullStub,
         AdminCleanupTab: NullStub,
       },
-      stubs: { AuthorizeDeviceCard: AuthorizeDeviceCardStub },
+      stubs: {
+        AuthorizeDeviceCard: AuthorizeDeviceCardStub,
+        ConfirmDialog: ConfirmDialogStub,
+      },
     },
   });
 }
@@ -103,6 +147,8 @@ function mountSettings() {
 beforeEach(() => {
   api.get.mockReset();
   api.post.mockReset();
+  api.delete.mockReset();
+  pushToast.mockReset();
   router.replace.mockReset();
   router.push.mockReset();
   authStore.isAuthenticated = true;
@@ -150,5 +196,87 @@ describe("settings - authorize a device", () => {
     expect(headings.indexOf("Authorize a device")).toBeLessThan(
       headings.indexOf("API Key"),
     );
+  });
+});
+
+describe("settings - API key confirmations", () => {
+  beforeEach(() => {
+    api.get.mockImplementation((url: string) =>
+      url === "/users/api-key"
+        ? Promise.resolve({
+            data: { key: "plk_12345678", dateCreated: "2026-01-01T00:00:00Z" },
+          })
+        : Promise.resolve({ data: null }),
+    );
+    api.post.mockResolvedValue({ data: { key: "plk_newkey" } });
+    api.delete.mockResolvedValue({ data: null });
+  });
+
+  async function clickButton(wrapper: ReturnType<typeof mount>, label: string) {
+    const button = wrapper
+      .findAll("button")
+      .find((candidate) => candidate.text().trim() === label);
+    expect(button, `button ${label}`).toBeTruthy();
+    await button!.trigger("click");
+    await flushPromises();
+  }
+
+  it("asks for confirmation in the in-app dialog before regenerating a key", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    const wrapper = mountSettings();
+    await flushPromises();
+
+    await clickButton(wrapper, "Regenerate");
+    expect(wrapper.find(".confirm-stub").exists()).toBe(true);
+    expect(wrapper.find(".confirm-title").text()).toBe("Regenerate API key");
+    expect(api.post).not.toHaveBeenCalled();
+
+    await wrapper.find(".confirm-cancel").trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".confirm-stub").exists()).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+
+    await clickButton(wrapper, "Regenerate");
+    await wrapper.find(".confirm-ok").trigger("click");
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith("/users/api-key");
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(alertSpy).not.toHaveBeenCalled();
+  });
+
+  it("asks for confirmation in the in-app dialog before deleting a key", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const wrapper = mountSettings();
+    await flushPromises();
+
+    await clickButton(wrapper, "Delete");
+    expect(wrapper.find(".confirm-message").text()).toBe(
+      "Delete your API key? This cannot be undone.",
+    );
+    expect(api.delete).not.toHaveBeenCalled();
+
+    await wrapper.find(".confirm-ok").trigger("click");
+    await flushPromises();
+    expect(api.delete).toHaveBeenCalledWith("/users/api-key");
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("reports API key errors through a toast instead of alert", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    api.delete.mockRejectedValue({ response: { data: { error: "nope" } } });
+    const wrapper = mountSettings();
+    await flushPromises();
+
+    await clickButton(wrapper, "Delete");
+    await wrapper.find(".confirm-ok").trigger("click");
+    await flushPromises();
+
+    expect(pushToast).toHaveBeenCalledWith({
+      kind: "error",
+      title: "Failed to delete API key",
+      message: "nope",
+    });
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 });

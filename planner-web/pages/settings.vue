@@ -267,10 +267,10 @@
             >Created {{ formatDate(apiKey.dateCreated) }}</small
           >
           <div class="api-key-actions">
-            <button class="secondary" :aria-busy="regenerating" @click="regenerateApiKey">
+            <button class="secondary" :aria-busy="regenerating" @click="requestRegenerateApiKey">
               <i class="bi bi-arrow-clockwise" /> Regenerate
             </button>
-            <button class="contrast" :aria-busy="deletingKey" @click="deleteApiKey">
+            <button class="contrast" :aria-busy="deletingKey" @click="requestDeleteApiKey">
               <i class="bi bi-trash" /> Delete
             </button>
           </div>
@@ -369,7 +369,7 @@
             <button
               class="secondary"
               :aria-busy="regenerating"
-              @click="regenerateApiKey"
+              @click="requestRegenerateApiKey"
             >
               <i class="bi bi-arrow-clockwise" /> Regenerate
             </button>
@@ -394,6 +394,16 @@
     <AdminCleanupTab
       v-else-if="activeTab === 'cleanup' && authStore.isAdmin"
     />
+
+    <ConfirmDialog
+      :open="!!apiKeyConfirmAction"
+      :title="apiKeyConfirmTitle"
+      :message="apiKeyConfirmMessage"
+      :confirm-label="apiKeyConfirmLabel"
+      :busy="regenerating || deletingKey"
+      @confirm="confirmApiKeyAction"
+      @cancel="cancelApiKeyConfirm"
+    />
   </div>
 </template>
 
@@ -412,6 +422,7 @@ const projectsStore = useProjectsStore();
 const loginCodeService = createPlannerLoginCodeService();
 const router = useRouter();
 const route = useRoute();
+const { pushToast } = useToasts();
 const toggleTheme = inject("toggleTheme");
 const theme = inject("theme");
 
@@ -575,6 +586,14 @@ async function fetchApiKey() {
   }
 }
 
+function showApiKeyError(title, e) {
+  pushToast({
+    kind: "error",
+    title,
+    message: e?.response?.data?.error || "An unexpected error occurred.",
+  });
+}
+
 async function generateApiKey() {
   generating.value = true;
   try {
@@ -582,35 +601,72 @@ async function generateApiKey() {
     newlyGeneratedKey.value = res.data.key;
     await fetchApiKey();
   } catch (e) {
-    alert(e.response?.data?.error || "Failed to generate API key");
+    showApiKeyError("Failed to generate API key", e);
   } finally {
     generating.value = false;
   }
 }
 
+// Destructive key actions ask through the in-app ConfirmDialog, never the
+// browser confirm() dialog.
+const apiKeyConfirmAction = ref("");
+const apiKeyConfirmTitle = computed(() =>
+  apiKeyConfirmAction.value === "delete"
+    ? "Delete API key"
+    : "Regenerate API key",
+);
+const apiKeyConfirmMessage = computed(() =>
+  apiKeyConfirmAction.value === "delete"
+    ? "Delete your API key? This cannot be undone."
+    : "Regenerating will invalidate the current key. Continue?",
+);
+const apiKeyConfirmLabel = computed(() =>
+  apiKeyConfirmAction.value === "delete" ? "Delete" : "Regenerate",
+);
+
+function requestRegenerateApiKey() {
+  apiKeyConfirmAction.value = "regenerate";
+}
+
+function requestDeleteApiKey() {
+  apiKeyConfirmAction.value = "delete";
+}
+
+function cancelApiKeyConfirm() {
+  apiKeyConfirmAction.value = "";
+}
+
+async function confirmApiKeyAction() {
+  const action = apiKeyConfirmAction.value;
+  apiKeyConfirmAction.value = "";
+  if (action === "delete") {
+    await deleteApiKey();
+  } else if (action === "regenerate") {
+    await regenerateApiKey();
+  }
+}
+
 async function regenerateApiKey() {
-  if (!confirm("Regenerating will invalidate the current key. Continue?")) return;
   regenerating.value = true;
   try {
     const res = await api.post("/users/api-key");
     newlyGeneratedKey.value = res.data.key;
     await fetchApiKey();
   } catch (e) {
-    alert(e.response?.data?.error || "Failed to regenerate API key");
+    showApiKeyError("Failed to regenerate API key", e);
   } finally {
     regenerating.value = false;
   }
 }
 
 async function deleteApiKey() {
-  if (!confirm("Delete your API key? This cannot be undone.")) return;
   deletingKey.value = true;
   try {
     await api.delete("/users/api-key");
     apiKey.value = null;
     newlyGeneratedKey.value = "";
   } catch (e) {
-    alert(e.response?.data?.error || "Failed to delete API key");
+    showApiKeyError("Failed to delete API key", e);
   } finally {
     deletingKey.value = false;
   }

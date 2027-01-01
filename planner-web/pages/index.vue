@@ -44,6 +44,20 @@
             }}
           </button>
         </h2>
+        <div
+          v-if="recommendationStore.regenerationError"
+          class="dialog-error"
+          role="alert"
+        >
+          <span>{{ recommendationStore.regenerationError }}</span>
+          <button
+            class="dialog-error-dismiss"
+            aria-label="Dismiss error"
+            @click="recommendationStore.dismissRegenerationError()"
+          >
+            ×
+          </button>
+        </div>
         <div v-if="recommendationStore.loading" class="loading-indicator" />
         <div
           v-else-if="recommendationStore.hasRecommendation"
@@ -163,9 +177,8 @@
 </template>
 
 <script setup>
-import { renderMarkdown } from "../composables/useMarkdown";
+import { renderMarkdownWithTaskLinks } from "../composables/useMarkdown";
 import { parseLabelQuery, serializeLabelQuery } from "../utils/labels";
-import { injectTaskLinks } from "../utils/taskLinks";
 
 const DONE_WINDOW_DAYS = 30;
 
@@ -196,8 +209,8 @@ const recentlyDone = computed(() => dashboardData.value.recentlyDone ?? []);
 
 function renderRecommendationMarkdown(text) {
   if (!text) return "";
-  return injectTaskLinks(
-    renderMarkdown(text),
+  return renderMarkdownWithTaskLinks(
+    text,
     recommendationStore.recommendation?.tasks,
   );
 }
@@ -210,6 +223,10 @@ function formatDate(dateStr) {
 async function regenerate() {
   await recommendationStore.regenerateRecommendation();
 }
+
+onUnmounted(() => {
+  recommendationStore.cancelRegeneration();
+});
 
 function onFilterChange(projectId) {
   projectsStore.setProjectFilter(projectId);

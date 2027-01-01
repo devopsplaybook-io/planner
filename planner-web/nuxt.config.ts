@@ -13,9 +13,18 @@ export default defineNuxtConfig({
       title: "Planner",
       meta: [
         { name: "description", content: "planner" },
-        { name: "theme-color", content: "#212121" },
+        { name: "theme-color", content: "#12191f" },
       ],
-      link: [{ rel: "icon", type: "image/svg+xml", href: "/images/logo.svg" }],
+      link: [
+        { rel: "icon", type: "image/svg+xml", href: "/images/logo.svg" },
+        {
+          rel: "icon",
+          type: "image/png",
+          sizes: "512x512",
+          href: "/images/logo-512.png",
+        },
+        { rel: "apple-touch-icon", href: "/images/logo-512.png" },
+      ],
     },
   },
   css: [
@@ -65,10 +74,12 @@ export default defineNuxtConfig({
       importScripts: ["sw-push.js"],
     },
     manifest: {
+      id: "/",
       name: "Planner",
       short_name: "Planner",
       lang: "en-US",
       start_url: "/",
+      scope: "/",
       display: "standalone",
       background_color: "#12191f",
       theme_color: "#12191f",
@@ -77,11 +88,13 @@ export default defineNuxtConfig({
           src: "images/logo.svg",
           sizes: "512x512",
           type: "image/svg+xml",
+          purpose: "any",
         },
         {
           src: "images/logo-512.png",
           sizes: "512x512",
           type: "image/png",
+          purpose: "any",
         },
       ],
       // Best-effort PWA audio share: supported browsers POST the audio file

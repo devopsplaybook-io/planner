@@ -11,9 +11,13 @@ vi.stubGlobal("ref", ref);
 vi.stubGlobal("computed", computed);
 vi.stubGlobal("onMounted", onMounted);
 
+const pushToast = vi.fn();
+vi.stubGlobal("useToasts", () => ({ pushToast }));
+
 const tasksStore = {
-  tasks: [],
+  tasks: [] as Record<string, unknown>[],
   fetchAll: vi.fn().mockResolvedValue(undefined),
+  update: vi.fn().mockResolvedValue(undefined),
 };
 const projectsStore = {
   selectedProjectFilter: "",
@@ -56,6 +60,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  tasksStore.tasks = [];
+  pushToast.mockReset();
 });
 
 describe("Calendar month navigation", () => {
@@ -81,5 +87,45 @@ describe("Calendar month navigation", () => {
     await prev.trigger("click");
     await prev.trigger("click");
     expect(wrapper.find(".month-nav h2").text()).toBe("November 2026");
+  });
+});
+
+describe("Calendar task rescheduling", () => {
+  it("shows an error toast instead of alert when rescheduling fails", async () => {
+    const alertSpy = vi.spyOn(window, "alert").mockImplementation(() => {});
+    tasksStore.tasks = [
+      {
+        id: "task-1",
+        title: "Write report",
+        status: "Todo",
+        priority: "medium",
+        dueDate: "2026-12-10",
+        labels: [],
+        assignees: [],
+      },
+    ];
+    tasksStore.update.mockRejectedValue({ response: { data: { error: "nope" } } });
+    const wrapper = await mountCalendar();
+    const taskEl = wrapper.find(".day-task");
+    expect(taskEl.exists()).toBe(true);
+    await taskEl.trigger("dragstart", {
+      dataTransfer: { effectAllowed: "", setData: vi.fn() },
+    });
+    const targetDay = wrapper
+      .findAll(".calendar-day")
+      .find((day) => day.find(".day-number").text() === "20");
+    expect(targetDay).toBeTruthy();
+    await targetDay!.trigger("drop");
+    await flushPromises();
+
+    expect(tasksStore.update).toHaveBeenCalledWith("task-1", {
+      dueDate: "2026-12-20",
+    });
+    expect(pushToast).toHaveBeenCalledWith({
+      kind: "error",
+      title: "Failed to reschedule task",
+      message: "nope",
+    });
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 });

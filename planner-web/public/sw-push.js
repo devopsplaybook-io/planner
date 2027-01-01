@@ -7,6 +7,25 @@
 // the inbox, which uploads it. Best effort: browsers without share-target (or
 // without this worker) fall back to the server redirect.
 
+// Only same-origin site-relative paths are navigable targets: push payloads
+// come from the server, but a malformed or compromised payload must not be
+// able to navigate the app to another origin or a script scheme.
+function sanitizeAppPath(value) {
+  if (typeof value !== "string") return "/";
+  const path = value.trim();
+  if (!path || path[0] !== "/" || path.startsWith("//")) return "/";
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return "/";
+  try {
+    const url = new URL(path, self.location.origin);
+    if (url.origin !== self.location.origin) return "/";
+    const normalized = `${url.pathname}${url.search}${url.hash}`;
+    if (!normalized.startsWith("/") || normalized.startsWith("//")) return "/";
+    return normalized;
+  } catch {
+    return "/";
+  }
+}
+
 const SHARE_DB_NAME = "planner-dictation-queue";
 const SHARE_DB_VERSION = 1;
 const SHARE_STORE = "items";
@@ -129,7 +148,7 @@ self.addEventListener("push", (event) => {
         icon: "/images/logo-512.png",
         badge: "/images/badge-96.png",
         tag: data.tag || "planner",
-        data: { url: data.url || "/" },
+        data: { url: sanitizeAppPath(data.url) },
       }),
       // Forward to open pages for an in-app toast and a badge refresh.
       // The payload stays content-free (generic title/body and a URL).
@@ -141,7 +160,7 @@ self.addEventListener("push", (event) => {
               type: "push",
               title: data.title || "Planner",
               body: data.body || "",
-              url: data.url || "/",
+              url: sanitizeAppPath(data.url),
               tag: data.tag || "planner",
               kind: data.kind || "",
             });
@@ -153,7 +172,10 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || "/";
+  const path = sanitizeAppPath(
+    event.notification.data && event.notification.data.url,
+  );
+  const url = new URL(path, self.location.origin).href;
   event.waitUntil(
     clients
       .matchAll({ type: "window", includeUncontrolled: true })

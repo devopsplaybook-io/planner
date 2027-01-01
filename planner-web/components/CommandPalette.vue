@@ -77,6 +77,7 @@
 </template>
 
 <script setup>
+import { isCommandPaletteShortcut } from "../utils/shortcuts";
 import { watchDebounced } from "@vueuse/core";
 import { filterAndSort } from "../utils/fuzzyFilter";
 import { displayName } from "../utils/projectHierarchy";
@@ -273,9 +274,10 @@ function onInputKeydown(event) {
   }
 }
 
-// Ctrl/Cmd+K works on every page, even while focus is in an input
+// Ctrl/Cmd+K works on every page, even while focus is in an input. Ignore
+// key repeat and modified combos (Ctrl+Shift+K, AltGr/K on some layouts).
 function onGlobalKeydown(event) {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+  if (isCommandPaletteShortcut(event)) {
     event.preventDefault();
     if (commandPaletteStore.open) {
       commandPaletteStore.closePalette();

@@ -111,12 +111,50 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   },
 };
 
+const REGENERATION_POLL_MS = 2000;
+const REGENERATION_MAX_ATTEMPTS = 60;
+const REGENERATION_TIMEOUT_ERROR =
+  "The recommendation could not be regenerated in time. Please try again.";
+const REGENERATION_FAILED_ERROR = "Failed to regenerate recommendations.";
+
+// Timer shared by the single active polling loop; cancelRegeneration() wakes
+// the loop early so it observes the generation change and exits.
+let regenerationTimer: ReturnType<typeof setTimeout> | null = null;
+let wakeRegenerationWait: (() => void) | null = null;
+
+function waitForRegenerationPoll(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    wakeRegenerationWait = resolve;
+    regenerationTimer = setTimeout(() => {
+      regenerationTimer = null;
+      wakeRegenerationWait = null;
+      resolve();
+    }, ms);
+  });
+}
+
+function cancelRegenerationWait(): void {
+  if (regenerationTimer !== null) {
+    clearTimeout(regenerationTimer);
+    regenerationTimer = null;
+  }
+  if (wakeRegenerationWait) {
+    const wake = wakeRegenerationWait;
+    wakeRegenerationWait = null;
+    wake();
+  }
+}
+
 export const useRecommendationStore = defineStore("recommendation", {
   state: () => ({
     recommendation: null as Recommendation | null,
     config: null as AppConfig | null,
     loading: false,
     generating: false,
+    regenerationError: "",
+    // Monotonic token: cancelRegeneration() or a new run invalidates any
+    // in-flight polling loop so a late response cannot overwrite state.
+    regenerationGeneration: 0,
   }),
 
   getters: {
@@ -237,31 +275,67 @@ export const useRecommendationStore = defineStore("recommendation", {
       }
     },
 
-    async regenerateRecommendation() {
+    async regenerateRecommendation(): Promise<{ error?: string }> {
+      const generation = ++this.regenerationGeneration;
+      // A previous run (if any) wakes up, sees the stale token and exits
+      cancelRegenerationWait();
       this.generating = true;
+      this.regenerationError = "";
       try {
         // The server regenerates in the background (202) and the result is
         // served by GET /recommendation: poll until the cached entry is
         // refreshed (or give up after ~2 minutes)
         const previousGeneratedAt = this.recommendation?.generatedAt ?? null;
         await api.post("/recommendation/regenerate");
-        for (let attempt = 0; attempt < 60; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (generation !== this.regenerationGeneration) return {};
+        for (
+          let attempt = 0;
+          attempt < REGENERATION_MAX_ATTEMPTS;
+          attempt++
+        ) {
+          await waitForRegenerationPoll(REGENERATION_POLL_MS);
+          if (generation !== this.regenerationGeneration) return {};
           try {
             const res = await api.get("/recommendation");
-            if (res.data?.generatedAt && res.data.generatedAt !== previousGeneratedAt) {
+            if (generation !== this.regenerationGeneration) return {};
+            if (
+              res.data?.generatedAt &&
+              res.data.generatedAt !== previousGeneratedAt
+            ) {
               this.recommendation = res.data;
-              return;
+              return {};
             }
           } catch {
             // transient error: keep polling
           }
         }
-      } catch {
-        // keep existing recommendation on failure
+        if (generation === this.regenerationGeneration) {
+          this.regenerationError = REGENERATION_TIMEOUT_ERROR;
+          return { error: REGENERATION_TIMEOUT_ERROR };
+        }
+        return {};
+      } catch (e) {
+        if (generation !== this.regenerationGeneration) return {};
+        const message =
+          (e as { response?: { data?: { error?: string } } })?.response?.data
+            ?.error || REGENERATION_FAILED_ERROR;
+        this.regenerationError = message;
+        return { error: message };
       } finally {
-        this.generating = false;
+        if (generation === this.regenerationGeneration) {
+          this.generating = false;
+        }
       }
+    },
+
+    cancelRegeneration(): void {
+      this.regenerationGeneration += 1;
+      this.generating = false;
+      cancelRegenerationWait();
+    },
+
+    dismissRegenerationError(): void {
+      this.regenerationError = "";
     },
   },
 });

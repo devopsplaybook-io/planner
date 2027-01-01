@@ -5,6 +5,44 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2027-01-01
+
+### Added
+
+- `PUT /tasks/:id` accepts an optional `assignees` array of user ids that
+  atomically replaces the task assignees (missing, unknown or duplicate ids
+  are rejected consistently with task creation; validation and update
+  permissions apply), records an `assignees` activity entry when the list
+  changes, and keeps existing callers that omit the field unchanged.
+
+### Fixed
+
+- Web task links in markdown are injected on the parsed DOM instead of by
+  regex on the HTML string: task ids are only replaced in text nodes outside
+  anchors/code blocks, attributes are never rewritten, task titles are escaped
+  exactly once (literal `$` sequences and titles with HTML no longer corrupt
+  output), and injected badges are sanitized as internal links.
+- Task editing sends one `PUT /tasks/:id` request including `assignees`
+  instead of N per-assignee requests, and task detail loads ignore stale
+  responses when the selected task changes.
+- Inbox refresh no longer shows the loading state or drops already loaded
+  entries: background polling silently merges the first page, keeps item
+  object identity, and stale page responses after a filter change are
+  ignored; the selected filter tab now reflects the store filter.
+- Recommendation regeneration can be cancelled when leaving the page, guards
+  against overlapping runs and stale poll results, and surfaces
+  timeout/failure errors as a dismissible banner.
+- Auth store tolerates corrupt stored session values instead of throwing on
+  startup; dictation/inbox API paths encode job ids.
+- Replaced native `alert()`/`confirm()` browser dialogs with the in-app
+  `ConfirmDialog` and toast notifications on settings, calendar, admin
+  projects, inbox entries and notes/task dialogs; added task title validation
+  (required, max 200 characters) in create/edit dialogs, race guards for notes
+  search and task detail loading, and improved theme-color, PWA icons and
+  service worker notification link validation.
+- Removed the unused `mitt` dependency, dead light-theme navigation CSS and
+  limited the command palette shortcut to unmodified Ctrl/Cmd+K.
+
 ## [1.10.0] - 2027-01-01
 
 ### Changed

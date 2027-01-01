@@ -101,6 +101,7 @@ describe("TaskCreateDialog design language", () => {
       response: { data: { error: "boom" } },
     });
     const wrapper = await openDialog();
+    await wrapper.find("input[type=text]").setValue("My task");
     await wrapper.find('button[aria-label="Create task"]').trigger("click");
     await flushPromises();
     const banner = wrapper.find(".dialog-error");
@@ -114,6 +115,7 @@ describe("TaskCreateDialog design language", () => {
   it("should clear a previous error when the dialog reopens", async () => {
     tasksStore.create.mockRejectedValue({ response: { data: { error: "x" } } });
     const wrapper = await openDialog();
+    await wrapper.find("input[type=text]").setValue("My task");
     await wrapper.find('button[aria-label="Create task"]').trigger("click");
     await flushPromises();
     expect(wrapper.find(".dialog-error").exists()).toBe(true);
@@ -121,6 +123,56 @@ describe("TaskCreateDialog design language", () => {
     await wrapper.setProps({ open: true });
     await flushPromises();
     expect(wrapper.find(".dialog-error").exists()).toBe(false);
+  });
+});
+
+describe("TaskCreateDialog title validation", () => {
+  it("rejects blank or whitespace-only titles without calling the store", async () => {
+    const wrapper = await openDialog();
+    const input = wrapper.find("input[type=text]");
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+
+    await wrapper.find('button[aria-label="Create task"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.create).not.toHaveBeenCalled();
+    expect(wrapper.find(".dialog-error").text()).toContain("Title is required");
+    expect(input.attributes("aria-invalid")).toBe("true");
+
+    await input.setValue("   ");
+    expect(input.attributes("aria-invalid")).toBeUndefined();
+    await wrapper.find('button[aria-label="Create task"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.create).not.toHaveBeenCalled();
+    expect(wrapper.find(".dialog-error").text()).toContain("Title is required");
+  });
+
+  it("rejects titles longer than 200 characters", async () => {
+    const wrapper = await openDialog();
+    await wrapper
+      .find("input[type=text]")
+      .setValue("x".repeat(201));
+    await wrapper.find('button[aria-label="Create task"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.create).not.toHaveBeenCalled();
+    expect(wrapper.find(".dialog-error").text()).toContain(
+      "Title must be at most 200 characters",
+    );
+    expect(
+      wrapper.find("input[type=text]").attributes("aria-invalid"),
+    ).toBe("true");
+  });
+
+  it("sends the trimmed title and accepts exactly 200 characters", async () => {
+    tasksStore.create.mockResolvedValue({ id: "task-1" });
+    const wrapper = await openDialog();
+    await wrapper
+      .find("input[type=text]")
+      .setValue("  " + "x".repeat(200) + "  ");
+    await wrapper.find('button[aria-label="Create task"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.create).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "x".repeat(200) }),
+    );
   });
 });
 

@@ -51,7 +51,9 @@
               v-model="form.title"
               type="text"
               required
+              :aria-invalid="titleInvalid ? 'true' : undefined"
               placeholder="Task title"
+              @input="titleInvalid = false"
             />
             <InlineDictationButton
               :target="titleInput"
@@ -143,6 +145,7 @@
 <script setup>
 import api from "../utils/api";
 import { MACHINE_LABEL_PREFIXES } from "../utils/labels";
+import { validateTaskTitle } from "../utils/taskTitle";
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -160,6 +163,7 @@ const labelsStore = useLabelsStore();
 const users = ref([]);
 const creating = ref(false);
 const dialogError = ref("");
+const titleInvalid = ref(false);
 const titleInput = ref(null);
 const descriptionInput = ref(null);
 // Checklist rows are created dynamically: function refs keep one field per row
@@ -209,6 +213,7 @@ watch(
   async (isOpen) => {
     if (isOpen) {
       dialogError.value = "";
+      titleInvalid.value = false;
       form.value = {
         projectId: defaultProjectId(),
         title: "",
@@ -234,11 +239,20 @@ watch(
 
 async function createTask() {
   dialogError.value = "";
+  // The header check button sits outside the <form>, so native `required`
+  // validation does not run: validate the title here on every submit.
+  const title = validateTaskTitle(form.value.title);
+  if (title.error) {
+    titleInvalid.value = true;
+    dialogError.value = title.error;
+    return;
+  }
+  titleInvalid.value = false;
   creating.value = true;
   try {
     const data = {
       projectId: form.value.projectId,
-      title: form.value.title,
+      title: title.value,
       description: form.value.description,
       priority: form.value.priority,
       dueDate: form.value.dueDate || undefined,

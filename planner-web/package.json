@@ -14,6 +14,7 @@
     "follow-redirects": "^1.16.3"
   },
   "devDependencies": {
+    "@devopsplaybook.io/common-utils": "^2.25.0",
     "@eslint/js": "^10.0.1",
     "@nuxt/eslint-config": "^1.17.0",
     "@vite-pwa/nuxt": "^1.1.1",
@@ -25,8 +26,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.79.0",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.5",
-    "@devopsplaybook.io/common-utils": "^2.25.0"
+    "vue-tsc": "^3.4.5"
   },
   "dependencies": {
     "@devopsplaybook.io/common-web": "^0.23.2",
@@ -37,7 +37,6 @@
     "dompurify": "^3.5.3",
     "jwt-decode": "^4.0.0",
     "marked": "^18.4.5",
-    "mitt": "^3.0.1",
     "pdfjs-dist": "^6.5.438",
     "pinia": "^4.1.1"
   }

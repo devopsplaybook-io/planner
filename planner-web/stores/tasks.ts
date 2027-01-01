@@ -86,10 +86,17 @@ function normalizeListTask(
   };
 }
 
+export type TaskUpdateInput = Partial<Omit<Task, "assignees">> & {
+  assignees?: string[];
+};
+
 export const useTasksStore = defineStore("tasks", {
   state: () => ({
     tasks: [] as Task[],
     currentTask: null as Task | null,
+    // Monotonic token for fetchById: only the latest request (or none after
+    // clearCurrentTask) may write currentTask.
+    currentTaskRequestId: 0,
   }),
 
   actions: {
@@ -184,9 +191,17 @@ export const useTasksStore = defineStore("tasks", {
     },
 
     async fetchById(id: string) {
+      const requestId = ++this.currentTaskRequestId;
       const res = await api.get(`/tasks/${id}`);
-      this.currentTask = res.data;
+      if (requestId === this.currentTaskRequestId) {
+        this.currentTask = res.data;
+      }
       return res.data;
+    },
+
+    clearCurrentTask() {
+      this.currentTaskRequestId += 1;
+      this.currentTask = null;
     },
 
     async create(data: {
@@ -204,7 +219,7 @@ export const useTasksStore = defineStore("tasks", {
       return res.data;
     },
 
-    async update(id: string, data: Partial<Task>) {
+    async update(id: string, data: TaskUpdateInput) {
       const res = await api.put(`/tasks/${id}`, data);
       const index = this.tasks.findIndex((t) => t.id === id);
       if (index >= 0) {

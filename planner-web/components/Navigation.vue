@@ -348,10 +348,4 @@ function openDictationMenu() {
   }
 }
 
-:root[data-theme="light"] .menu-links .inactive {
-  opacity: 0.8;
-}
-:root[data-theme="light"] .menu-links .active {
-  color: var(--color-primary);
-}
 </style>

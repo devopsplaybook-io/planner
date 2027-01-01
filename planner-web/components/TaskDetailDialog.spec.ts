@@ -118,7 +118,7 @@ const task = {
   status: "To Do",
   priority: "medium",
   dueDate: null,
-  assignees: [],
+  assignees: [] as { userId: string; name?: string }[],
   labels: [],
   dependencies: [],
   checklist: [],
@@ -141,8 +141,11 @@ function makeTasksStore() {
   const store = reactive({
     currentTask: null as typeof task | null,
     tasks: [] as (typeof task)[],
-    fetchById: vi.fn(async () => {
+    fetchById: vi.fn(async (_id: string) => {
       store.currentTask = task;
+    }),
+    clearCurrentTask: vi.fn(() => {
+      store.currentTask = null;
     }),
     update: vi.fn(),
     delete: vi.fn(),
@@ -205,6 +208,234 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("TaskDetailDialog editing and races", () => {
+  it("validates the edited title before saving", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    await wrapper.find('button[aria-label="Edit"]').trigger("click");
+    await flushPromises();
+
+    const input = wrapper.find(".edit-section input[type=text]");
+    await input.setValue("   ");
+    await wrapper.find('button[aria-label="Save"]').trigger("click");
+    await flushPromises();
+
+    expect(tasksStore.update).not.toHaveBeenCalled();
+    expect(wrapper.find(".dialog-error").text()).toContain("Title is required");
+    expect(input.attributes("aria-invalid")).toBe("true");
+
+    expect(wrapper.find('button[aria-label="Save"]').exists()).toBe(true);
+    expect(wrapper.find(".edit-section input[type=text]").exists()).toBe(true);
+
+    await input.setValue("x".repeat(201));
+    await wrapper.find('button[aria-label="Save"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.update).not.toHaveBeenCalled();
+    expect(wrapper.find(".dialog-error").text()).toContain(
+      "Title must be at most 200 characters",
+    );
+    expect(wrapper.find('button[aria-label="Save"]').exists()).toBe(true);
+  });
+
+  it("saves title and assignees in a single update call with a trimmed title", async () => {
+    tasksStore.currentTask = {
+      ...task,
+      assignees: [{ userId: "u1", name: "User" }],
+    };
+    tasksStore.fetchById.mockImplementation(async (_id: string) => {
+      tasksStore.currentTask = {
+        ...task,
+        assignees: [{ userId: "u1", name: "User" }],
+      };
+    });
+    tasksStore.update.mockResolvedValue(undefined);
+    const wrapper = mountDialog();
+    await flushPromises();
+    await wrapper.find('button[aria-label="Edit"]').trigger("click");
+    await flushPromises();
+
+    await wrapper
+      .find(".edit-section input[type=text]")
+      .setValue("  Renamed task  ");
+    await wrapper.find('button[aria-label="Save"]').trigger("click");
+    await flushPromises();
+
+    expect(tasksStore.update).toHaveBeenCalledTimes(1);
+    expect(tasksStore.update).toHaveBeenCalledWith("task-1", {
+      title: "Renamed task",
+      description: "",
+      priority: "medium",
+      dueDate: null,
+      projectId: "p1",
+      assignees: ["u1"],
+    });
+    expect(tasksStore.setAssignees).not.toHaveBeenCalled();
+    expect(tasksStore.fetchById).toHaveBeenCalledWith("task-1");
+    expect(wrapper.emitted("updated")).toHaveLength(1);
+  });
+
+  it("ignores a stale save that resolves after switching tasks", async () => {
+    let resolveUpdate: () => void = () => {};
+    tasksStore.update.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    tasksStore.fetchById.mockImplementation(async (id: string) => {
+      tasksStore.currentTask = {
+        ...task,
+        id,
+        title: id === "task-2" ? "Second" : "First",
+      };
+    });
+    const wrapper = mountDialog();
+    await flushPromises();
+    await wrapper.find('button[aria-label="Edit"]').trigger("click");
+    await flushPromises();
+    await wrapper
+      .find(".edit-section input[type=text]")
+      .setValue("Changed");
+    await wrapper.find('button[aria-label="Save"]').trigger("click");
+    await flushPromises();
+    expect(tasksStore.update).toHaveBeenCalledTimes(1);
+
+    await wrapper.setProps({ taskId: "task-2" });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Second");
+
+    tasksStore.fetchById.mockClear();
+    resolveUpdate();
+    await flushPromises();
+
+    // The stale continuation must not refetch task-1 or emit for task-2
+    expect(tasksStore.fetchById).not.toHaveBeenCalled();
+    expect(wrapper.emitted("updated")).toBeUndefined();
+    expect(wrapper.text()).toContain("Second");
+  });
+
+  it("shows the second task when switching while the first fetch is pending", async () => {
+    let resolveFirst: () => void = () => {};
+    tasksStore.fetchById.mockImplementation((id: string) => {
+      if (id === "task-1") {
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      tasksStore.currentTask = { ...task, id, title: "Second" };
+      return Promise.resolve();
+    });
+    const wrapper = mountDialog();
+    await flushPromises();
+    expect(wrapper.find(".loading-indicator").exists()).toBe(true);
+
+    await wrapper.setProps({ taskId: "task-2" });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Second");
+    expect(tasksStore.clearCurrentTask).toHaveBeenCalled();
+
+    resolveFirst();
+    await flushPromises();
+    expect(wrapper.text()).toContain("Second");
+    expect(wrapper.text()).not.toContain("First");
+    expect(wrapper.find(".loading-indicator").exists()).toBe(false);
+  });
+
+  it("ignores a stale status update after switching tasks", async () => {
+    let resolveUpdate: () => void = () => {};
+    tasksStore.update.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    tasksStore.fetchById.mockImplementation(async (id: string) => {
+      tasksStore.currentTask = {
+        ...task,
+        id,
+        title: id === "task-2" ? "Second" : "First",
+      };
+    });
+    const wrapper = mountDialog();
+    await flushPromises();
+    await wrapper.find("select").setValue("Done");
+    await flushPromises();
+    expect(tasksStore.update).toHaveBeenCalledWith("task-1", {
+      status: "Done",
+    });
+
+    await wrapper.setProps({ taskId: "task-2" });
+    await flushPromises();
+    resolveUpdate();
+    await flushPromises();
+
+    expect(wrapper.emitted("updated")).toBeUndefined();
+    expect(wrapper.text()).toContain("Second");
+    expect(wrapper.find(".dialog-error").exists()).toBe(false);
+  });
+
+  it("clears the current task and loading state when the task id is cleared", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    await wrapper.setProps({ taskId: null as unknown as string });
+    await flushPromises();
+    expect(tasksStore.clearCurrentTask).toHaveBeenCalled();
+    expect(wrapper.find(".loading-indicator").exists()).toBe(false);
+  });
+
+  it("cleans up timers, observers and object URLs on unmount", async () => {
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    let urlCount = 0;
+    const createObjectURL = vi.fn(() => `blob:preview-${++urlCount}`);
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const disconnect = vi.fn();
+    const unobserve = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private callback: (entries: { isIntersecting: boolean; target: Element }[]) => void;
+        root = null;
+        rootMargin = "";
+        thresholds = [];
+        constructor(
+          callback: (entries: { isIntersecting: boolean; target: Element }[]) => void,
+        ) {
+          this.callback = callback;
+        }
+        observe(element: Element) {
+          this.callback([{ isIntersecting: true, target: element }]);
+        }
+        unobserve = unobserve;
+        disconnect = disconnect;
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    const wrapper = mountDialog();
+    await flushPromises();
+    const created = createObjectURL.mock.results.map((result) => result.value);
+    expect(created.length).toBeGreaterThan(0);
+    revokeObjectURL.mockClear();
+    expect(() => wrapper.unmount()).not.toThrow();
+    expect(clearIntervalSpy).toHaveBeenCalled();
+    expect(disconnect).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(created.length);
+    for (const url of created) {
+      expect(revokeObjectURL).toHaveBeenCalledWith(url);
+    }
+  });
 });
 
 describe("TaskDetailDialog inline dictation", () => {
