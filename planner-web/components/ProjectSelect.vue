@@ -450,11 +450,11 @@ onBeforeUnmount(() => {
 }
 
 .project-select-popover {
-  z-index: 60;
+  z-index: var(--z-popover);
   background: var(--color-surface);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--shadow-lg);
   padding: var(--space-2xs);
 }
 
@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
 
 .tree-orphan {
   flex-shrink: 0;
-  color: var(--color-warning, #b58900);
+  color: var(--color-warning);
 }
 
 .tree-path {

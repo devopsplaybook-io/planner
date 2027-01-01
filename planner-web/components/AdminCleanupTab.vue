@@ -12,7 +12,7 @@
       Preview what the rules would delete right now before enabling them.
     </p>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <p v-if="rules.length === 0" class="cleanup-empty">
@@ -31,7 +31,7 @@
               {{ projectName(rule.projectId) }}
             </span>
             <label class="rule-enabled">
-              <input v-model="rule.enabled" type="checkbox" />
+              <input v-model="rule.enabled" type="checkbox" >
               Enabled
             </label>
             <button
@@ -51,7 +51,7 @@
                 type="number"
                 min="1"
                 placeholder="Off"
-              />
+              >
             </label>
             <label>
               Delete attachments older than (days)
@@ -60,7 +60,7 @@
                 type="number"
                 min="1"
                 placeholder="Off"
-              />
+              >
             </label>
             <label>
               Delete voice messages older than (days)
@@ -69,7 +69,7 @@
                 type="number"
                 min="1"
                 placeholder="Off"
-              />
+              >
             </label>
           </div>
         </article>
@@ -185,6 +185,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import api from "../utils/api";
 import {
   buildConfirmationLines,
@@ -450,7 +451,7 @@ onMounted(async () => {
   display: inline-block;
   padding: 0 0.4em;
   border-radius: var(--radius-sm);
-  background: var(--color-primary-light, var(--color-bg-secondary));
+  background: var(--color-primary-soft);
   border: 1px solid var(--color-border);
   font-size: var(--text-sm);
 }

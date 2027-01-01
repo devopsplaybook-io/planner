@@ -96,6 +96,7 @@
 </template>
 
 <script setup>
+import { languageLabel } from "../utils/dictationLanguages";
 import { onUnmounted } from "vue";
 import api from "../utils/api";
 
@@ -179,20 +180,6 @@ const etaLabel = computed(() => {
   return `about ${minutes ? `${minutes} min ` : ""}${seconds}s left`;
 });
 
-const LANGUAGE_LABELS = {
-  auto: "Automatic detection",
-  en: "English",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  nl: "Dutch",
-};
-
-function languageLabel(code) {
-  return LANGUAGE_LABELS[code] || String(code).toUpperCase();
-}
 
 function onFileSelected(event) {
   error.value = "";
@@ -346,7 +333,7 @@ onUnmounted(() => {
 
 .error {
   margin: 0;
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
   font-size: var(--text-sm);
 }
 
@@ -371,7 +358,7 @@ onUnmounted(() => {
 .btn-primary {
   background: var(--color-primary);
   border: 1px solid var(--color-primary);
-  color: var(--color-on-primary, #fff);
+  color: var(--color-on-primary);
 }
 
 .btn-primary:disabled {

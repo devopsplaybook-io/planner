@@ -27,7 +27,7 @@
         aria-label="Search templates">
     </div>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <div v-else-if="listError" class="templates-error" role="alert">
       <i class="bi bi-exclamation-circle" /> {{ listError }}
@@ -65,6 +65,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { groupTemplatesByProject } from "../utils/templateGroups";
 
 const taskTemplatesStore = useTaskTemplatesStore();

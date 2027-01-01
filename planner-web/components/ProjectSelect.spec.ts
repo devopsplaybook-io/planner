@@ -27,7 +27,7 @@ function mountSelect(props = {}) {
 }
 
 let rect = { left: 100, right: 300, top: 50, bottom: 80, width: 200, height: 30 };
-function setRect(next) {
+function setRect(next: Partial<typeof rect>) {
   rect = { ...rect, ...next };
 }
 
@@ -57,9 +57,9 @@ describe("ProjectSelect", () => {
     await flushPromises();
     const popover = wrapper.find(".project-select-popover");
     expect(popover.exists()).toBe(true);
-    expect(popover.element.style.position).toBe("fixed");
-    expect(popover.element.style.left).toBe("100px");
-    expect(popover.element.style.top).toBe("84px");
+    expect((popover.element as HTMLElement).style.position).toBe("fixed");
+    expect((popover.element as HTMLElement).style.left).toBe("100px");
+    expect((popover.element as HTMLElement).style.top).toBe("84px");
   });
 
   it("should reposition on scroll and resize without a requestAnimationFrame loop", async () => {
@@ -72,14 +72,14 @@ describe("ProjectSelect", () => {
     setRect({ left: 10, right: 210 });
     window.dispatchEvent(new Event("scroll"));
     await flushPromises();
-    expect(wrapper.find(".project-select-popover").element.style.left).toBe(
+    expect((wrapper.find(".project-select-popover").element as HTMLElement).style.left).toBe(
       "10px",
     );
 
     setRect({ bottom: 120 });
     window.dispatchEvent(new Event("resize"));
     await flushPromises();
-    expect(wrapper.find(".project-select-popover").element.style.top).toBe(
+    expect((wrapper.find(".project-select-popover").element as HTMLElement).style.top).toBe(
       "124px",
     );
     expect(raf).not.toHaveBeenCalled();
@@ -87,11 +87,11 @@ describe("ProjectSelect", () => {
   });
 
   it("should reposition through a ResizeObserver and animation events", async () => {
-    let observerCallback;
+    let observerCallback: ResizeObserverCallback | undefined;
     const observe = vi.fn();
     const disconnect = vi.fn();
     class MockResizeObserver {
-      constructor(cb) {
+      constructor(cb: ResizeObserverCallback) {
         observerCallback = cb;
       }
       observe = observe;
@@ -111,16 +111,16 @@ describe("ProjectSelect", () => {
     expect(observe).toHaveBeenCalled();
 
     setRect({ left: 42 });
-    observerCallback();
+    observerCallback!([], {} as ResizeObserver);
     await flushPromises();
-    expect(wrapper.find(".project-select-popover").element.style.left).toBe(
+    expect((wrapper.find(".project-select-popover").element as HTMLElement).style.left).toBe(
       "42px",
     );
 
     setRect({ left: 25 });
     dialogContainer.dispatchEvent(new Event("animationend"));
     await flushPromises();
-    expect(wrapper.find(".project-select-popover").element.style.left).toBe(
+    expect((wrapper.find(".project-select-popover").element as HTMLElement).style.left).toBe(
       "25px",
     );
 
@@ -143,7 +143,7 @@ describe("ProjectSelect", () => {
     const wrapper = mountSelect();
     await wrapper.find(".project-select-trigger").trigger("click");
     await flushPromises();
-    const style = wrapper.find(".project-select-popover").element.style;
+    const style = (wrapper.find(".project-select-popover").element as HTMLElement).style;
     expect(parseFloat(style.left)).toBeLessThanOrEqual(1000 - 8 - 200);
     wrapper.unmount();
   });

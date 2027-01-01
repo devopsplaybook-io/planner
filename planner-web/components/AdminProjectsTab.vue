@@ -7,7 +7,7 @@
       </button>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <div v-else class="project-grid">
       <ProjectTreeBranch
@@ -50,7 +50,7 @@
               type="text"
               required
               placeholder="Project name"
-            />
+            >
             <small v-if="namePreview" class="name-preview">
               Will be saved as: <strong>{{ namePreview }}</strong>
             </small>
@@ -82,6 +82,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { buildProjectTree, normalizeName } from "../utils/projectHierarchy";
 
 const projectsStore = useProjectsStore();

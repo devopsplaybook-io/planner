@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { computed, defineComponent, h, inject, onMounted, ref, watch } from "vue";
+import { computed, defineComponent, h, onMounted, ref, watch } from "vue";
 
 import SettingsPage from "./settings.vue";
 
@@ -16,7 +16,6 @@ vi.mock("../utils/loginCodes", () => ({
 vi.stubGlobal("ref", ref);
 vi.stubGlobal("computed", computed);
 vi.stubGlobal("onMounted", onMounted);
-vi.stubGlobal("inject", inject);
 vi.stubGlobal("watch", watch);
 
 const pushToast = vi.fn();
@@ -65,6 +64,11 @@ const projectsStore = { fetchAll: vi.fn().mockResolvedValue(undefined) };
 const router = { replace: vi.fn(), push: vi.fn() };
 const route = { path: "/settings", query: {} };
 const theme = ref("light");
+const isDark = computed(() => theme.value === "dark");
+const toggleTheme = vi.fn();
+vi.mock("@devopsplaybook.io/common-web/composables/useTheme", () => ({
+  useTheme: () => ({ preference: theme, isDark, toggleTheme }),
+}));
 
 vi.stubGlobal("useAuthStore", () => authStore);
 vi.stubGlobal("useNotificationsStore", () => notificationsStore);
@@ -129,7 +133,6 @@ const ConfirmDialogStub = defineComponent({
 function mountSettings() {
   return mount(SettingsPage, {
     global: {
-      provide: { theme, toggleTheme: vi.fn() },
       components: {
         AdminUsersTab: NullStub,
         AdminProjectsTab: NullStub,

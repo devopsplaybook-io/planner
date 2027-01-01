@@ -52,7 +52,7 @@
               type="text"
               required
               placeholder="Note title"
-            />
+            >
             <InlineDictationButton
               :target="titleInput"
               :project-id="form.projectId"
@@ -151,13 +151,3 @@ async function createNote() {
   }
 }
 </script>
-
-<style scoped>
-.with-dictation {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-</style>

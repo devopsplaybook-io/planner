@@ -14,7 +14,7 @@
             class="search-input"
             placeholder="Search notes…"
             aria-label="Search notes"
-          />
+          >
         </div>
         <ProjectSelect
           :model-value="projectsStore.selectedProjectFilter"
@@ -35,12 +35,12 @@
       </div>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <section v-if="isSearchActive">
         <h2><i class="bi bi-search" /> Search results</h2>
-        <div v-if="searching" class="loading-indicator" />
+        <Loading v-if="searching" />
         <template v-else>
           <div class="note-list">
             <NoteCard
@@ -76,6 +76,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { watchDebounced } from "@vueuse/core";
 
 const notesStore = useNotesStore();

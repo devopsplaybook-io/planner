@@ -341,7 +341,7 @@ function pickCandidate(candidate) {
 }
 
 .action-type.is-note {
-  color: #8a5a00;
+  color: var(--color-warning);
 }
 
 .resolution-badge {
@@ -352,18 +352,18 @@ function pickCandidate(candidate) {
 }
 
 .resolution-badge.is-resolved {
-  background: #d8f3dc;
-  color: #1b4332;
+  background: var(--color-success-soft);
+  color: var(--color-success-on-soft);
 }
 
 .resolution-badge.is-ambiguous {
-  background: #fff3bf;
-  color: #664d03;
+  background: var(--color-warning-soft);
+  color: var(--color-warning-on-soft);
 }
 
 .resolution-badge.is-unresolved {
-  background: #ffe3e3;
-  color: #842029;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-on-soft);
 }
 
 .action-target,
@@ -416,7 +416,7 @@ function pickCandidate(candidate) {
 }
 
 .diff-after {
-  color: #1b4332;
+  color: var(--color-success-on-soft);
   font-weight: 600;
 }
 
@@ -432,7 +432,7 @@ function pickCandidate(candidate) {
 
 .action-error {
   margin: 0;
-  color: #842029;
+  color: var(--color-danger-on-soft);
   font-size: var(--text-sm);
 }
 
@@ -443,14 +443,14 @@ function pickCandidate(candidate) {
 }
 
 .action-result.is-applied {
-  color: #1b4332;
+  color: var(--color-success-on-soft);
 }
 
 .action-result.is-failed {
-  color: #842029;
+  color: var(--color-danger-on-soft);
 }
 
 .action-result.is-skipped {
-  color: #664d03;
+  color: var(--color-warning-on-soft);
 }
 </style>

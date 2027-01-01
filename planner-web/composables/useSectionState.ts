@@ -23,13 +23,15 @@
  * forceSectionOpen (deep links) opens a section without persisting a
  * preference; reset clears the overrides (e.g. on record switch).
  */
+import { BrowserStorage } from "@devopsplaybook.io/common-web/services/BrowserStorage";
+
 export function useSectionState(storageKey: string) {
   const state = ref(load());
   const forced = ref(new Set<string>());
 
   function load(): Record<string, boolean> {
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = BrowserStorage.get(storageKey);
       if (!raw) return {};
       const parsed = JSON.parse(raw);
       return typeof parsed === "object" && parsed ? parsed : {};
@@ -39,11 +41,7 @@ export function useSectionState(storageKey: string) {
   }
 
   function save(): void {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(state.value));
-    } catch {
-      // Storage unavailable: section state simply doesn't persist
-    }
+    BrowserStorage.set(storageKey, JSON.stringify(state.value));
   }
 
   function isSectionOpen(section: string, hasContent: boolean): boolean {

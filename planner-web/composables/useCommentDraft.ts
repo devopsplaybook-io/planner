@@ -11,13 +11,11 @@
  * Every access is guarded: private browsing or a full storage degrades to
  * "no draft" instead of throwing.
  */
+import { BrowserStorage } from "@devopsplaybook.io/common-web/services/BrowserStorage";
+
 export function loadCommentDraft(key: string | null | undefined): string {
   if (!key) return "";
-  try {
-    return localStorage.getItem(key) || "";
-  } catch {
-    return "";
-  }
+  return BrowserStorage.get(key) || "";
 }
 
 export function saveCommentDraft(
@@ -25,14 +23,10 @@ export function saveCommentDraft(
   text: string,
 ): void {
   if (!key) return;
-  try {
-    if (text) {
-      localStorage.setItem(key, text);
-    } else {
-      localStorage.removeItem(key);
-    }
-  } catch {
-    // Storage unavailable: drafts simply don't persist
+  if (text) {
+    BrowserStorage.set(key, text);
+  } else {
+    BrowserStorage.remove(key);
   }
 }
 

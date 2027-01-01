@@ -374,7 +374,7 @@ onBeforeUnmount(() => {
 }
 
 .inline-dictation-btn.recording {
-  color: var(--color-danger, #c0392b);
+  color: var(--color-danger);
 }
 
 .inline-dictation-btn:disabled {
@@ -408,7 +408,7 @@ onBeforeUnmount(() => {
 .inline-dictation-level > span {
   display: block;
   height: 100%;
-  background: var(--color-danger, #c0392b);
+  background: var(--color-danger);
   transition: width 100ms linear;
 }
 
@@ -424,7 +424,7 @@ onBeforeUnmount(() => {
 
 .inline-dictation-error {
   grid-column: 1 / -1;
-  color: var(--color-danger, #c0392b);
+  color: var(--color-danger);
   font-size: var(--text-sm);
 }
 

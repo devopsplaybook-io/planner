@@ -221,7 +221,7 @@
 
       <section v-if="authStore.isAuthenticated">
         <h2>Account</h2>
-        <p class="user-info" v-if="authStore.currentUser">
+        <p v-if="authStore.currentUser" class="user-info">
           Signed in as <strong>{{ authStore.currentUser.name }}</strong>
         </p>
         <button class="btn-logout" @click="handleLogout">
@@ -260,7 +260,7 @@
                 type="text"
                 readonly
                 class="api-key-input"
-              />
+              >
             </div>
           </label>
           <small class="api-key-date"
@@ -290,7 +290,7 @@
                 type="text"
                 readonly
                 class="api-key-input"
-              />
+              >
               <button class="btn-copy" @click="copyNewKey">
                 <i class="bi bi-clipboard" /> Copy
               </button>
@@ -316,7 +316,7 @@
                 type="text"
                 readonly
                 class="api-key-input"
-              />
+              >
               <button
                 class="btn-copy"
                 @click="copyCalendarUrl(calendarFeedUrls.https)"
@@ -333,7 +333,7 @@
                 type="text"
                 readonly
                 class="api-key-input"
-              />
+              >
               <button
                 class="btn-copy"
                 @click="copyCalendarUrl(calendarFeedUrls.webcal)"
@@ -358,7 +358,7 @@
                 type="text"
                 readonly
                 class="api-key-input"
-              />
+              >
             </div>
           </label>
           <p class="setting-hint">
@@ -408,10 +408,12 @@
 </template>
 
 <script setup>
+import { languageLabel as dictationLanguageLabel } from "../utils/dictationLanguages";
 import api from "../utils/api";
 import { buildCalendarFeedUrls } from "../utils/calendarFeed";
 import { getSettingsTabs, normalizeSettingsTab } from "../utils/settingsTabs";
 import AuthorizeDeviceCard from "@devopsplaybook.io/common-web/components/AuthorizeDeviceCard.vue";
+import { useTheme } from "@devopsplaybook.io/common-web/composables/useTheme";
 import { createPlannerLoginCodeService } from "../utils/loginCodes";
 
 const authStore = useAuthStore();
@@ -423,8 +425,7 @@ const loginCodeService = createPlannerLoginCodeService();
 const router = useRouter();
 const route = useRoute();
 const { pushToast } = useToasts();
-const toggleTheme = inject("toggleTheme");
-const theme = inject("theme");
+const { preference, isDark, toggleTheme } = useTheme();
 
 const tabs = computed(() => getSettingsTabs(authStore.isAdmin));
 const activeTab = ref(normalizeSettingsTab(route.query.tab, authStore.isAdmin));
@@ -491,20 +492,6 @@ const translateTo = computed({
   },
 });
 
-const DICTATION_LANGUAGE_LABELS = {
-  auto: "Automatic detection",
-  en: "English",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  nl: "Dutch",
-};
-
-function dictationLanguageLabel(code) {
-  return DICTATION_LANGUAGE_LABELS[code] || code.toUpperCase();
-}
 
 const notificationStatus = computed(() => {
   if (!notificationsStore.serverEnabled) {
@@ -541,18 +528,13 @@ async function toggleDictationNotifications() {
 }
 
 const themeLabel = computed(() => {
-  if (!theme?.value) return "System";
-  return theme.value.charAt(0).toUpperCase() + theme.value.slice(1);
+  if (preference?.value === "light") return "Light";
+  if (preference?.value === "dark") return "Dark";
+  return "System";
 });
 
 function getThemeIcon() {
-  const current = theme?.value;
-  if (current === "system") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "bi bi-moon"
-      : "bi bi-sun";
-  }
-  return current === "dark" ? "bi bi-moon" : "bi bi-sun";
+  return isDark?.value ? "bi bi-moon" : "bi bi-sun";
 }
 
 function handleLogout() {
@@ -850,9 +832,9 @@ function formatDate(dateStr) {
 }
 
 .btn-logout:hover {
-  background: #d32f2f;
-  color: #fff;
-  border-color: #d32f2f;
+  background: var(--color-danger-hover);
+  color: var(--color-on-primary);
+  border-color: var(--color-danger);
 }
 
 .api-key-info {
@@ -877,7 +859,7 @@ function formatDate(dateStr) {
   flex: 1;
   font-family: monospace;
   font-size: var(--text-sm);
-  background: var(--color-bg-secondary);
+  background: var(--color-surface-hover);
 }
 
 .btn-copy {
@@ -916,13 +898,13 @@ function formatDate(dateStr) {
 .api-key-new {
   margin-top: var(--space-md);
   padding: var(--space-sm);
-  background: var(--color-primary-light);
+  background: var(--color-primary-soft);
   border: 1px solid var(--color-primary);
   border-radius: var(--radius-md);
 }
 
 .api-key-new label strong {
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
 }
 
 .calendar-feed-urls {
@@ -930,12 +912,12 @@ function formatDate(dateStr) {
   gap: var(--space-sm);
   margin-top: var(--space-md);
   padding: var(--space-sm);
-  background: var(--color-primary-light);
+  background: var(--color-primary-soft);
   border: 1px solid var(--color-primary);
   border-radius: var(--radius-md);
 }
 
 .calendar-feed-urls label strong {
-  color: var(--color-primary-dark);
+  color: var(--color-primary-text);
 }
 </style>

@@ -28,7 +28,7 @@
         class="composer-attach-audio"
         title="Also keep the recording as an audio attachment"
       >
-        <input v-model="keepAudio" type="checkbox" :disabled="busy" />
+        <input v-model="keepAudio" type="checkbox" :disabled="busy" >
         <i class="bi bi-paperclip" aria-hidden="true" />
         <span>Attach audio</span>
       </label>
@@ -53,11 +53,8 @@
         aria-label="Dictate comment"
       />
     </div>
-    <div
-      v-if="mode === 'preview'"
-      class="composer-preview markdown-body"
-      v-html="previewHtml"
-    />
+    <!-- eslint-disable-next-line vue/no-v-html -- sanitized markdown output -->
+    <div v-if="mode === 'preview'" class="composer-preview markdown-body" v-html="previewHtml" />
   </div>
 </template>
 

@@ -20,16 +20,16 @@ vi.stubGlobal("watch", watch);
 vi.stubGlobal("onMounted", onMounted);
 
 const tasksStore = {
-  tasks: [],
+  tasks: [] as { id: string; status: string; dateCreated: string }[],
   fetchAll: vi.fn(async () => undefined),
   update: vi.fn(),
 };
 const projectsStore = {
   selectedProjectFilter: "",
-  projects: [],
+  projects: [] as { id: string; name?: string; statuses?: string[] }[],
   fetchAll: vi.fn(async () => undefined),
   setProjectFilter: vi.fn(),
-  subtreeProjectIds: vi.fn(() => undefined),
+  subtreeProjectIds: vi.fn((): string[] | undefined => undefined),
 };
 const statusesStore = {
   catalogNames: ["To Do"],

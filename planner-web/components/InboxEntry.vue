@@ -409,7 +409,7 @@ async function confirmDelete() {
   gap: var(--space-2xs);
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
 }
 
 .entry-actions {
@@ -438,7 +438,7 @@ async function confirmDelete() {
 }
 
 .entry-action.danger {
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
 }
 
 .entry-action:disabled {
@@ -515,6 +515,6 @@ async function confirmDelete() {
 }
 
 .detail-hint--error {
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
 }
 </style>

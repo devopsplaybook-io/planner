@@ -19,7 +19,7 @@
           aria-expanded="true"
           aria-controls="palette-listbox"
           @keydown="onInputKeydown"
-        />
+        >
         <button
           class="close-btn"
           aria-label="Close"

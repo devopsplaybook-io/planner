@@ -17,7 +17,7 @@
       </div>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
@@ -75,6 +75,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { readableTextColor } from "../../utils/statusColor";
 import { parseLabelQuery, serializeLabelQuery } from "../../utils/labels";
 import { groupTasksByStatus } from "../../utils/taskGrouping";

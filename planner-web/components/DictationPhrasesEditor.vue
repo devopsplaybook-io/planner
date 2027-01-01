@@ -271,6 +271,6 @@ onMounted(load);
 }
 
 .phrases-feedback.is-error {
-  color: #842029;
+  color: var(--color-danger);
 }
 </style>

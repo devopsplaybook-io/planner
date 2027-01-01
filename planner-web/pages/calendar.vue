@@ -17,7 +17,7 @@
       </div>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <div class="month-nav">
@@ -90,6 +90,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { readableTextColor } from "../utils/statusColor";
 import { formatLocalDate } from "../utils/date";
 import { groupTasksByDate } from "../utils/taskGrouping";
@@ -315,8 +316,9 @@ async function onDrop(dateStr) {
 
 <style scoped>
 .calendar-page {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
@@ -356,9 +358,8 @@ async function onDrop(dateStr) {
 }
 
 .calendar-grid {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -369,7 +370,6 @@ async function onDrop(dateStr) {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   background: var(--color-surface);
-  flex-shrink: 0;
 }
 
 .calendar-day-header {
@@ -384,7 +384,6 @@ async function onDrop(dateStr) {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   grid-auto-rows: 1fr;
-  flex: 1;
   min-height: 0;
 }
 

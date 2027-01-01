@@ -10,7 +10,7 @@
       still used by a project cannot be deleted.
     </p>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <div class="status-editor">
@@ -28,7 +28,7 @@
             @drop="onStatusDrop(idx)"
             @dragend="dragStatusIdx = null"
           >
-            <span class="drag-handle" v-if="status.name !== 'Done'">
+            <span v-if="status.name !== 'Done'" class="drag-handle">
               <i class="bi bi-grip-vertical" />
             </span>
             <button
@@ -69,7 +69,7 @@
           type="text"
           placeholder="New status name…"
           @keyup.enter="addStatus"
-        />
+        >
         <button type="button" class="small" @click="addStatus">
           <i class="bi bi-plus" /> Add
         </button>
@@ -95,6 +95,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { DEFAULT_STATUS_COLOR } from "../stores/statuses";
 
 const statusesStore = useStatusesStore();
@@ -268,7 +269,7 @@ onMounted(async () => {
   height: 22px;
   padding: 0;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
   cursor: pointer;
   flex-shrink: 0;
   transition: transform 0.1s;

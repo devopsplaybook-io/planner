@@ -90,7 +90,7 @@ function choose(color) {
   height: 24px;
   padding: 0;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid color-mix(in srgb, var(--color-text) 15%, transparent);
   cursor: pointer;
   transition: transform 0.1s;
 }

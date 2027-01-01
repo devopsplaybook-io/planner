@@ -63,7 +63,7 @@ function open(toast) {
   position: fixed;
   right: var(--space-sm);
   bottom: calc(var(--space-sm) + env(safe-area-inset-bottom, 0px));
-  z-index: 1200;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   gap: var(--space-2xs);
@@ -74,21 +74,21 @@ function open(toast) {
   display: flex;
   align-items: stretch;
   gap: var(--space-2xs);
-  background: var(--color-surface-raised, var(--color-surface));
+  background: var(--color-surface-raised);
   color: var(--color-text);
   border: 1px solid var(--color-border-strong);
   border-left: 4px solid var(--color-primary);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.25));
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 
 .toast--success {
-  border-left-color: var(--color-success, #2e9e5b);
+  border-left-color: var(--color-success);
 }
 
 .toast--error {
-  border-left-color: var(--color-danger, #d64545);
+  border-left-color: var(--color-danger);
 }
 
 .toast-body {

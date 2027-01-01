@@ -60,6 +60,7 @@
 </template>
 
 <script setup>
+import { languageLabel } from "../utils/dictationLanguages";
 import { onUnmounted } from "vue";
 import { QUEUE_MAX_ITEMS } from "../utils/dictationQueue";
 
@@ -92,20 +93,6 @@ const formattedElapsed = computed(() => {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 });
 
-const LANGUAGE_LABELS = {
-  auto: "Automatic detection",
-  en: "English",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  nl: "Dutch",
-};
-
-function languageLabel(code) {
-  return LANGUAGE_LABELS[code] || code.toUpperCase();
-}
 
 async function start() {
   await recorder.start();
@@ -220,14 +207,14 @@ onUnmounted(() => {
   border-radius: var(--radius-md);
   border: 1px solid var(--color-primary);
   background: var(--color-primary);
-  color: var(--color-on-primary, #fff);
+  color: var(--color-on-primary);
   font-weight: var(--weight-bold);
   cursor: pointer;
 }
 
 .record-button.stop {
-  background: var(--color-danger, #d64545);
-  border-color: var(--color-danger, #d64545);
+  background: var(--color-danger);
+  border-color: var(--color-danger);
 }
 
 .record-button:disabled {
@@ -247,7 +234,7 @@ onUnmounted(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--color-danger, #d64545);
+  background: var(--color-danger);
   animation: pulse 1s infinite;
 }
 
@@ -270,7 +257,7 @@ onUnmounted(() => {
 
 .error {
   margin: 0;
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
   font-size: var(--text-sm);
 }
 

@@ -119,7 +119,7 @@ function toggle(name) {
 }
 
 .label-filter-tag.is-active .label-filter-count {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--color-on-primary) 20%, transparent);
   color: inherit;
 }
 </style>

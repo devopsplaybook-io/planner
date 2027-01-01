@@ -25,7 +25,7 @@
           type="text"
           placeholder="Name or jargon"
           aria-label="New vocabulary term"
-        />
+        >
       </label>
       <button
         type="submit"

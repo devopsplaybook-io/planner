@@ -1,4 +1,4 @@
-import { useRoute } from "#imports";
+import { useRoute } from "vue-router";
 
 /**
  * Refreshes page data when an app-level detail dialog closes.

@@ -4,6 +4,7 @@
       <VitePwaManifest />
       <Navigation />
     </header>
+    <OfflineBanner />
     <main>
       <NuxtPage />
     </main>
@@ -56,6 +57,16 @@
 
 <script setup>
 import { sanitizeAppPath } from "./utils/appLink";
+import OfflineBanner from "@devopsplaybook.io/common-web/components/OfflineBanner.vue";
+import { useTheme } from "@devopsplaybook.io/common-web/composables/useTheme";
+import { useAppHeight } from "@devopsplaybook.io/common-web/composables/useAppHeight";
+import { migrateLegacyThemePreference } from "./utils/themeMigration";
+
+// Migrate any legacy localStorage theme preference before the shared theme
+// composable reads UI_THEME, then adopt shared theme/app-height management.
+migrateLegacyThemePreference();
+useTheme();
+useAppHeight();
 
 const route = useRoute();
 const router = useRouter();
@@ -160,46 +171,7 @@ function onGlobalKeydown(event) {
   dictationStore.openDialog("capture");
 }
 
-// Theme management
-const theme = ref(localStorage.getItem("theme") || "system");
-
-function getEffectiveTheme() {
-  if (theme.value === "system") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-  return theme.value;
-}
-
-function applyTheme() {
-  document.documentElement.setAttribute("data-theme", getEffectiveTheme());
-}
-
-function toggleTheme() {
-  const current = getEffectiveTheme();
-  theme.value = current === "dark" ? "light" : "dark";
-}
-
-watch(theme, (val) => {
-  localStorage.setItem("theme", val);
-  applyTheme();
-});
-
-// Layout height
-function updateAppHeight() {
-  const height = window.visualViewport?.height ?? window.innerHeight;
-  document.documentElement.style.setProperty("--app-height", `${height}px`);
-}
-
 onMounted(() => {
-  applyTheme();
-  window
-    .matchMedia("(prefers-color-scheme: dark)")
-    .addEventListener("change", applyTheme);
-  updateAppHeight();
-  window.addEventListener("resize", updateAppHeight);
-  window.visualViewport?.addEventListener("resize", updateAppHeight);
   offlineQueue.init();
   window.addEventListener("keydown", onGlobalKeydown);
   if ("serviceWorker" in navigator) {
@@ -218,28 +190,19 @@ watch(
 );
 
 onUnmounted(() => {
-  window.removeEventListener("resize", updateAppHeight);
   window.removeEventListener("keydown", onGlobalKeydown);
-  window.visualViewport?.removeEventListener("resize", updateAppHeight);
-  window
-    .matchMedia("(prefers-color-scheme: dark)")
-    .removeEventListener("change", applyTheme);
   navigator.serviceWorker?.removeEventListener(
     "message",
     onServiceWorkerMessage,
   );
 });
-
-// Provide theme to child components
-provide("theme", theme);
-provide("toggleTheme", toggleTheme);
 </script>
 
 <style>
 #page-layout {
   display: grid;
   grid-template-columns: 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   width: 100vw;
   height: var(--app-height, 100dvh);
   overflow: hidden !important;
@@ -249,7 +212,12 @@ provide("toggleTheme", toggleTheme);
    headers (e.g. .page-header) keep their natural height */
 
 #page-layout > header {
+  grid-row: 1;
   padding: calc(var(--space-xs) / 2) var(--space-sm);
+}
+
+#page-layout > .offline-banner {
+  grid-row: 2;
 }
 
 main {
@@ -258,7 +226,7 @@ main {
 
 main {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   overflow-x: hidden;
   overflow-y: auto;
   width: 100%;
@@ -279,14 +247,14 @@ main {
   position: fixed;
   bottom: var(--space-xl);
   right: var(--space-xl);
-  z-index: 1000;
+  z-index: var(--z-modal);
   opacity: 0.3;
   color: var(--color-on-primary);
   border: none;
   border-radius: var(--radius-full);
   padding: var(--space-sm) var(--space-lg);
   font-size: var(--text-default);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.13);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
   background: var(--color-primary);
   transition:
@@ -333,54 +301,4 @@ main {
   }
 }
 
-/* Loading */
-
-.loading-indicator {
-  --c: no-repeat linear-gradient(var(--color-text) 0 0);
-
-  width: 15%;
-  margin-left: auto;
-  margin-right: auto;
-  margin-top: 20%;
-  margin-bottom: 20%;
-  aspect-ratio: 1;
-  background:
-    var(--c) 0% 50%,
-    var(--c) 50% 50%,
-    var(--c) 100% 50%;
-  background-size: 20% 100%;
-  animation: l1 2s infinite linear;
-}
-@keyframes l1 {
-  0% {
-    background-size:
-      20% 100%,
-      20% 100%,
-      20% 100%;
-  }
-  25% {
-    background-size:
-      20% 10%,
-      20% 100%,
-      20% 100%;
-  }
-  50% {
-    background-size:
-      20% 100%,
-      20% 10%,
-      20% 100%;
-  }
-  66% {
-    background-size:
-      20% 100%,
-      20% 100%,
-      20% 10%;
-  }
-  100% {
-    background-size:
-      20% 100%,
-      20% 100%,
-      20% 100%;
-  }
-}
 </style>

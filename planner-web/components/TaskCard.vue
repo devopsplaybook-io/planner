@@ -1,6 +1,6 @@
 <template>
   <div
-    class="task-card"
+    class="item-card task-card"
     :class="[
       `priority-${task.priority}`,
       { 'is-done': task.status === 'Done', 'is-dragging': isDragging },
@@ -14,8 +14,8 @@
     <div class="card-body">
       <header>
         <div class="card-title-row">
-          <span class="task-icon"><i class="bi bi-kanban" /></span>
-          <span class="task-title">{{ task.title }}</span>
+          <span class="item-icon task-icon"><i class="bi bi-kanban" /></span>
+          <span class="item-title task-title">{{ task.title }}</span>
         </div>
         <div class="card-status-row">
           <span
@@ -102,22 +102,7 @@ function onDragEnd(event) {
 </script>
 
 <style scoped>
-.task-card {
-  position: relative;
-  cursor: pointer;
-  display: flex;
-  flex-direction: row;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  transition:
-    box-shadow var(--transition-fast),
-    transform var(--transition-fast),
-    opacity var(--transition-fast);
-  user-select: none;
-}
-
+/* Task-specific overrides on top of the shared .item-card pattern */
 .task-card:hover {
   box-shadow: var(--shadow-md);
   transform: translateY(-2px);
@@ -132,13 +117,6 @@ function onDragEnd(event) {
   opacity: 0.6;
 }
 
-/* Left accent stripe */
-.card-accent {
-  flex-shrink: 0;
-  width: 5px;
-  align-self: stretch;
-}
-
 .priority-high .card-accent {
   background: var(--color-danger);
 }
@@ -149,89 +127,47 @@ function onDragEnd(event) {
   background: var(--color-text-muted);
 }
 
-.card-body {
-  flex: 1;
-  display: flex;
+.task-card .card-body header {
   flex-direction: column;
-  gap: var(--space-xs, 4px);
-  padding: var(--space-sm, 8px) var(--space-md, 12px);
-  min-width: 0;
-  font-size: var(--text-md);
+  align-items: stretch;
+  gap: var(--space-xs);
 }
 
-.card-body header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs, 4px);
-  padding: 0;
-  margin: 0;
-  height: auto;
-  background: none;
-  border: none;
-  border-radius: 0;
-}
-
-.card-title-row {
-  display: flex;
+.task-card .card-title-row {
   align-items: flex-start;
-  gap: var(--space-2xs);
 }
 
 .task-icon {
-  color: var(--color-text-muted);
-  font-size: var(--text-base);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
   /* Matches the first title line box so the icon stays on that line */
   line-height: var(--leading-compact);
 }
 
 /* The task name is the card's primary information: it wraps onto as many
    lines as it needs instead of truncating to one ellipsized line */
-.task-title {
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wide);
-  line-height: var(--leading-compact);
+.task-card .task-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
   overflow-wrap: break-word;
-  flex: 1;
-  min-width: 0;
 }
 
 /* Status badge and project name share one line; both truncate with an
    ellipsis when they don't fit together (full text on hover via title) */
 .card-status-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: var(--space-2xs);
   min-width: 0;
 }
 
 .project-name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--text-xs);
   color: var(--color-text-muted);
-}
-
-/* Status badge, colored from the status catalog (see stores/statuses) */
-.status-badge {
-  flex-shrink: 0;
-  max-width: 70%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wider);
-  text-transform: uppercase;
-  padding: 0.1em 0.5em;
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
-  color: #fff;
-  white-space: nowrap;
 }
 
 .card-meta {
@@ -251,22 +187,10 @@ function onDragEnd(event) {
   color: inherit;
 }
 
-.card-body footer {
-  display: flex;
-  gap: var(--space-xs);
-  flex-wrap: wrap;
-  padding: 0;
-  margin: 0;
-  margin-top: var(--space-xs);
-  background: none;
-  border: none;
-  border-radius: 0;
-}
-
-.label-tag {
+.task-card .label-tag {
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  padding: 0.1em 0.4em;
+  padding: var(--pad-tag);
   border-radius: var(--radius-full);
   background: var(--color-primary);
   color: var(--color-on-primary);
