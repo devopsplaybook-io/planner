@@ -160,13 +160,18 @@ export function describeTemplateCron(rule: {
     return day === null ? "0 0 * * 1" : `0 0 * * ${day}`;
   }
   if (rule.frequency === "monthly") {
-    // Monthly: the pinned monthDay or the due date's day; cron only fires
-    // in months containing the day (a cron cannot express "last day")
+    // Monthly: the pinned monthDay or the due date's day. Cron cannot express
+    // "last day", and days > 28 never fire in short months, so clamp to 28
+    // to fire every month.
     let day = rule.monthDay;
     if (day === undefined) {
       day = dayOfMonthOf(rule.dueDate);
     }
-    return day === null ? "0 0 1 * *" : `0 0 ${day} * *`;
+    if (day === null || day === undefined) {
+      return "0 0 1 * *";
+    }
+    const safeDay = Math.max(1, Math.min(28, day));
+    return `0 0 ${safeDay} * *`;
   }
   return null;
 }

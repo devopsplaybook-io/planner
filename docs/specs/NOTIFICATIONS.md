@@ -11,7 +11,9 @@ The application sends Web Push notifications (PWA) to remind users about upcomin
 | [x] Overdue           | A "Task overdue" notification is sent while a task is past its due date, at most once per day per task                                   |
 | [x] Notification time | Reminders are sent from a configured hour of the day onwards (default 9:00)                                                              |
 | [x] Timezone          | "Today", "tomorrow" and the notification hour are evaluated in a configurable timezone (server timezone when none is set); the hour never comes from the server clock, so users east or west of the server are notified from their own configured hour (tests cover both directions) |
-| [x] No duplicates     | Each reminder is sent at most once per task, due date, and reminder kind; nothing is consumed while no device is subscribed              |
+| [x] No duplicates     | Each reminder is sent at most once per task, due date, and reminder kind; nothing is consumed while no device is subscribed. Delivery is claimed per (task, due date, kind, user, channel) before sending; unsubscribed recipients are never claimed, and a transient delivery failure releases the claim so a later run retries |
+| [x] Bounded runs      | Reminder evaluation pages through candidates in keyset order (200 rows per page, at most 100 pages), looks back 30 days for overdue tasks, and prunes delivery-log rows older than 90 days; push subscriptions are loaded in chunked batched lookups |
+| [x] Invalid schedule  | An invalid `WEB_PUSH_SCHEDULE_CRON` is logged as an error at startup and no cron job is scheduled |
 | [x] Completed tasks   | Tasks with the final status ("Done") do not trigger notifications                                                                        |
 | [x] Audience          | Reminders go only to the assignees of the task, filtered by project visibility: admins see every project, public projects reach every authenticated user, restricted projects only their members; tasks without assignees remind nobody |
 | [x] Daily digest      | Optional per-user preference: one consolidated notification listing the day's due and overdue tasks instead of one notification per task (Settings → Notifications; applies to every device of the user) |
@@ -26,4 +28,4 @@ The application sends Web Push notifications (PWA) to remind users about upcomin
 | [x] Batched lookups   | Push subscriptions are loaded once per run and grouped per user instead of being queried inside the per-recipient loop |
 | [x] No overlap        | A reminder run that fires while the previous one is still running is skipped |
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-02_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | 2027-01-01_

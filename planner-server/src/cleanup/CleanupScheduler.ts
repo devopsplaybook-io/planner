@@ -2,6 +2,7 @@ import * as fs from "fs-extra";
 import { ProjectsDataList } from "../projects/ProjectsData";
 import { SettingsDataGet } from "../settings/SettingsData";
 import { TasksDataDelete } from "../tasks/TasksData";
+import { CleanupLockAcquire, CleanupLockRelease } from "./CleanupLock";
 import {
   CleanupAttachmentRow,
   CleanupDataDeleteTaskAttachment,
@@ -84,30 +85,53 @@ export async function CleanupRunOnce(
   if (rules.length === 0) {
     return summary;
   }
-  let projectIds: Set<string>;
+  let token: string | null;
   try {
-    projectIds = new Set((await ProjectsDataList()).map((p) => p.id));
+    token = await CleanupLockAcquire(now.getTime());
   } catch (error) {
     logger.error(
-      `[Cleanup] Run aborted (projects unavailable): ${(error as Error).message}`,
+      `[Cleanup] Run aborted (lock unavailable): ${(error as Error).message}`,
     );
     return summary;
   }
-  // An audio file is removed once per run, by whichever rule covers it
-  const processedAttachmentIds = new Set<string>();
-  const nowIso = now.toISOString();
-  for (const rule of rules) {
-    if (!rule.enabled || !projectIds.has(rule.projectId)) {
-      continue;
-    }
-    summary.projects++;
-    await cleanupDoneTasks(rule, nowIso, summary);
-    await cleanupAttachments(rule, nowIso, processedAttachmentIds, summary);
+  if (!token) {
+    logger.info("[Cleanup] Another cleanup run is in progress, skipping");
+    return summary;
   }
-  logger.info(
-    `[Cleanup] Run summary: projects=${summary.projects} tasksDeleted=${summary.tasksDeleted} attachmentsDeleted=${summary.attachmentsDeleted} voiceMessagesDeleted=${summary.voiceMessagesDeleted} failures=${summary.failures}`,
-  );
-  return summary;
+  try {
+    let projectIds: Set<string>;
+    try {
+      projectIds = new Set((await ProjectsDataList()).map((p) => p.id));
+    } catch (error) {
+      logger.error(
+        `[Cleanup] Run aborted (projects unavailable): ${(error as Error).message}`,
+      );
+      return summary;
+    }
+    // An audio file is removed once per run, by whichever rule covers it
+    const processedAttachmentIds = new Set<string>();
+    const nowIso = now.toISOString();
+    for (const rule of rules) {
+      if (!rule.enabled || !projectIds.has(rule.projectId)) {
+        continue;
+      }
+      summary.projects++;
+      await cleanupDoneTasks(rule, nowIso, summary);
+      await cleanupAttachments(rule, nowIso, processedAttachmentIds, summary);
+    }
+    logger.info(
+      `[Cleanup] Run summary: projects=${summary.projects} tasksDeleted=${summary.tasksDeleted} attachmentsDeleted=${summary.attachmentsDeleted} voiceMessagesDeleted=${summary.voiceMessagesDeleted} failures=${summary.failures}`,
+    );
+    return summary;
+  } finally {
+    try {
+      await CleanupLockRelease(token);
+    } catch (error) {
+      logger.error(
+        `[Cleanup] Failed to release cleanup lock: ${(error as Error).message}`,
+      );
+    }
+  }
 }
 
 async function loadRules(): Promise<CleanupRule[]> {

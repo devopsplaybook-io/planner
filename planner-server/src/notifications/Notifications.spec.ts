@@ -276,23 +276,36 @@ describe("buildReminderTasksQuery", () => {
   // 2026-10-15 10:00 local
   const now = new Date(2026, 9, 15, 10, 0);
 
-  it("should bound the due date to the day after tomorrow (sqlite)", () => {
+  it("should bound the due date window and page by id (sqlite)", () => {
     const { sql, params } = buildReminderTasksQuery(now, "", "sqlite");
     expect(sql).toBe(
       "SELECT id, title, status, dueDate, projectId FROM tasks " +
-        "WHERE dueDate IS NOT NULL AND dueDate < ? AND status != ?",
+        "WHERE dueDate IS NOT NULL AND dueDate < ? AND dueDate >= ? AND status != ? " +
+        "ORDER BY id ASC LIMIT ?",
     );
-    expect(params).toEqual([getZonedDateKey(now, "", 2), "Done"]);
+    expect(params).toEqual([
+      getZonedDateKey(now, "", 2),
+      getZonedDateKey(now, "", -30),
+      "Done",
+      200,
+    ]);
     expect(params[0]).toBe("2026-10-17");
+    expect(params[1]).toBe("2026-09-15");
   });
 
   it("should quote identifiers for postgres", () => {
     const { sql, params } = buildReminderTasksQuery(now, "", "postgres");
     expect(sql).toBe(
       'SELECT id, title, status, "dueDate", "projectId" FROM tasks ' +
-        'WHERE "dueDate" IS NOT NULL AND "dueDate" < ? AND "status" != ?',
+        'WHERE "dueDate" IS NOT NULL AND "dueDate" < ? AND "dueDate" >= ? AND "status" != ? ' +
+        "ORDER BY id ASC LIMIT ?",
     );
-    expect(params).toEqual([getZonedDateKey(now, "", 2), "Done"]);
+    expect(params).toEqual([
+      getZonedDateKey(now, "", 2),
+      getZonedDateKey(now, "", -30),
+      "Done",
+      200,
+    ]);
   });
 
   it("should compute the bound in the configured timezone", () => {
@@ -303,7 +316,27 @@ describe("buildReminderTasksQuery", () => {
       "America/New_York",
       "sqlite",
     );
-    expect(params).toEqual([getZonedDateKey(instant, "America/New_York", 2), "Done"]);
+    expect(params).toEqual([
+      getZonedDateKey(instant, "America/New_York", 2),
+      getZonedDateKey(instant, "America/New_York", -30),
+      "Done",
+      200,
+    ]);
     expect(params[0]).toBe("2026-10-16");
+  });
+
+  it("should add the keyset condition and custom page size when paging", () => {
+    const { sql, params } = buildReminderTasksQuery(now, "", "sqlite", {
+      afterId: "task-9",
+      limit: 50,
+    });
+    expect(sql).toContain("AND id > ?");
+    expect(params).toEqual([
+      getZonedDateKey(now, "", 2),
+      getZonedDateKey(now, "", -30),
+      "Done",
+      "task-9",
+      50,
+    ]);
   });
 });

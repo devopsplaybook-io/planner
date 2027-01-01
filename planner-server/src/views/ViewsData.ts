@@ -1,7 +1,7 @@
 import { DbUtilsQuerySQL, DbUtilsGetType } from "../utils/DbUtils";
 import { formatLocalDate } from "../utils/DateUtils";
 import { visibleProjectsCondition } from "../projects/ProjectVisibility";
-import { buildInPlaceholders } from "../tasks/TasksData";
+import { buildInPlaceholders } from "../utils/DbUtils";
 
 /** Cap per dashboard section (recently-done keeps its spec'd 5). */
 export const DASHBOARD_SECTION_LIMIT = 50;

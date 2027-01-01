@@ -9,7 +9,11 @@ import {
   DbUtilsExecSQL,
   DbUtilsQuerySQL,
 } from "./utils/DbUtils";
-import { RunMigrations, SplitSqlStatements } from "./DbMigrations";
+import {
+  MIGRATIONS_ADVISORY_LOCK,
+  RunMigrations,
+  SplitSqlStatements,
+} from "./DbMigrations";
 
 /**
  * Replays the PostgreSQL migration chain against a real server. Requires a
@@ -171,6 +175,14 @@ describePostgres("RunMigrations (PostgreSQL)", () => {
     ).map((r) => r.indexname as string);
     expect(indexes).toContain("idx_users_name");
     expect(indexes).toContain("idx_settings_category");
+    expect(indexes).toContain("idx_note_labels_noteId_name");
+    expect(indexes).toContain("idx_task_template_labels_templateId_name");
+    expect(indexes).toContain("idx_tasks_dateCreated");
+    expect(indexes).toContain("idx_tasks_projectId_dateCreated");
+    expect(indexes).toContain("idx_notes_dateCreated");
+    expect(indexes).toContain("idx_notes_projectId_dateCreated");
+    expect(indexes).toContain("idx_task_templates_dateCreated");
+    expect(indexes).toContain("idx_task_templates_projectId_dateCreated");
   });
 
   it("should replay the whole chain again when the metadata record is lost", async () => {
@@ -372,5 +384,51 @@ describePostgres("RunMigrations (PostgreSQL)", () => {
     } finally {
       await fs.remove(dir);
     }
+  });
+
+  it("should wait for the advisory lock held by another runner before applying files", async () => {
+    const files = await listSqlFiles(sqlDir);
+    const locker = newClient(databaseName);
+    await locker.connect();
+    let run: Promise<void> | null = null;
+    try {
+      await locker.query("SELECT pg_advisory_lock($1, $2)", [
+        MIGRATIONS_ADVISORY_LOCK.classId,
+        MIGRATIONS_ADVISORY_LOCK.objId,
+      ]);
+      run = RunMigrations();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const usersBefore = await DbUtilsQuerySQL(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename = 'users'",
+      );
+      expect(usersBefore).toHaveLength(0);
+
+      await locker.query("SELECT pg_advisory_unlock($1, $2)", [
+        MIGRATIONS_ADVISORY_LOCK.classId,
+        MIGRATIONS_ADVISORY_LOCK.objId,
+      ]);
+      await run;
+      run = null;
+      expect(await readApplied()).toEqual(files);
+    } finally {
+      if (run) {
+        await locker
+          .query("SELECT pg_advisory_unlock($1, $2)", [
+            MIGRATIONS_ADVISORY_LOCK.classId,
+            MIGRATIONS_ADVISORY_LOCK.objId,
+          ])
+          .catch(() => undefined);
+        await run.catch(() => undefined);
+      }
+      await locker.end();
+    }
+  });
+
+  it("should record each file once when two runs race on a fresh schema", async () => {
+    const files = await listSqlFiles(sqlDir);
+    await Promise.all([RunMigrations(), RunMigrations()]);
+    const applied = await readApplied();
+    expect([...applied].sort()).toEqual(files);
+    expect(new Set(applied).size).toBe(applied.length);
   });
 });

@@ -8,6 +8,7 @@ import {
   TaskTemplatesDelete,
   TaskTemplatesGet,
   TaskTemplatesList,
+  TaskTemplatesReplace,
   TaskTemplatesUpdate,
   addTemplateAttachment,
   addTemplateComment,
@@ -15,8 +16,6 @@ import {
   deleteTemplateComment,
   getTemplateAttachment,
   getTemplateComment,
-  replaceTemplateAssignees,
-  replaceTemplateLabels,
   updateTemplateComment,
 } from "./TaskTemplatesData";
 import { TaskTemplatesSchedulerRefresh } from "./TaskTemplatesScheduler";
@@ -36,6 +35,7 @@ jest.mock("./TaskTemplatesData", () => ({
   TaskTemplatesGet: jest.fn(),
   TaskTemplatesList: jest.fn(async () => []),
   TaskTemplatesUpdate: jest.fn(),
+  TaskTemplatesReplace: jest.fn(),
   addTemplateComment: jest.fn(),
   deleteTemplateComment: jest.fn(),
   getTemplateComment: jest.fn(),
@@ -127,6 +127,7 @@ beforeEach(() => {
   (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
   (AuthMustBeAuthenticated as jest.Mock).mockResolvedValue(undefined);
   (UsersDataGet as jest.Mock).mockResolvedValue({ id: "user-1", name: "User" });
+  (TaskTemplatesReplace as jest.Mock).mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -458,13 +459,13 @@ describe("TaskTemplatesRoutes create and update", () => {
       },
     });
     expect(res.statusCode).toBe(201);
-    expect(TaskTemplatesUpdate).toHaveBeenCalled();
+    expect(TaskTemplatesReplace).toHaveBeenCalledWith(
+      template,
+      ["user-3"],
+      ["a", "b"],
+    );
     expect(template.scheduleCron).toBeUndefined();
     expect(template.addDateToTitle).toBe(true);
-    expect(replaceTemplateAssignees).toHaveBeenCalledWith(template.id, [
-      "user-3",
-    ]);
-    expect(replaceTemplateLabels).toHaveBeenCalledWith(template.id, ["a", "b"]);
     expect(TaskTemplatesSchedulerRefresh).toHaveBeenCalledWith(template.id);
   });
 
@@ -478,10 +479,11 @@ describe("TaskTemplatesRoutes create and update", () => {
       payload: { labels: [" a ", "a", "b"], assignees: [" user-2 "] },
     });
     expect(res.statusCode).toBe(201);
-    expect(replaceTemplateLabels).toHaveBeenCalledWith(template.id, ["a", "b"]);
-    expect(replaceTemplateAssignees).toHaveBeenCalledWith(template.id, [
-      "user-2",
-    ]);
+    expect(TaskTemplatesReplace).toHaveBeenCalledWith(
+      template,
+      ["user-2"],
+      ["a", "b"],
+    );
     expect(res.json().labels).toEqual(["a", "b"]);
     expect(res.json().assignees).toEqual([{ userId: "user-2" }]);
   });
@@ -496,8 +498,7 @@ describe("TaskTemplatesRoutes create and update", () => {
       payload: { labels: [""] },
     });
     expect(res.statusCode).toBe(400);
-    expect(TaskTemplatesUpdate).not.toHaveBeenCalled();
-    expect(replaceTemplateLabels).not.toHaveBeenCalled();
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
   });
 
   it("should reject an unknown assignee on update with 400 and write nothing", async () => {
@@ -512,8 +513,7 @@ describe("TaskTemplatesRoutes create and update", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("Invalid: assignees (unknown user: ghost)");
-    expect(TaskTemplatesUpdate).not.toHaveBeenCalled();
-    expect(replaceTemplateAssignees).not.toHaveBeenCalled();
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
   });
 
   it("should answer 400 for an invalid cron on update", async () => {
@@ -526,7 +526,7 @@ describe("TaskTemplatesRoutes create and update", () => {
       payload: { automation: { scheduleCron: "99" } },
     });
     expect(res.statusCode).toBe(400);
-    expect(TaskTemplatesUpdate).not.toHaveBeenCalled();
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
   });
 
   it("should update the instanceStatus to a valid project status", async () => {
@@ -629,7 +629,7 @@ describe("TaskTemplatesRoutes create and update", () => {
     expect(res.statusCode).toBe(201);
     expect(res.json().automation.instanceStatus).toBeNull();
     expect(template.instanceStatus).toBeUndefined();
-    expect(TaskTemplatesUpdate).toHaveBeenCalled();
+    expect(TaskTemplatesReplace).toHaveBeenCalled();
   });
 
   it("should keep the stored instanceStatus when the new project has it", async () => {
@@ -650,6 +650,100 @@ describe("TaskTemplatesRoutes create and update", () => {
     expect(res.json().automation.instanceStatus).toBe("Done");
     expect(template.instanceStatus).toBe("Done");
   });
+
+  it("should answer 400 for invalid title, description, priority and checklist on create", async () => {
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const invalid: Record<string, unknown>[] = [
+      { projectId: publicProject.id, title: "a".repeat(201) },
+      { projectId: publicProject.id, title: "T", description: "d".repeat(50001) },
+      { projectId: publicProject.id, title: "T", priority: "urgent" },
+      {
+        projectId: publicProject.id,
+        title: "T",
+        checklist: Array.from({ length: 26 }, (_, i) => ({
+          text: `item ${i}`,
+          done: false,
+        })),
+      },
+      {
+        projectId: publicProject.id,
+        title: "T",
+        checklist: [{ text: "a".repeat(201), done: false }],
+      },
+      {
+        projectId: publicProject.id,
+        title: "T",
+        checklist: [{ text: "item", done: "yes" }],
+      },
+    ];
+    for (const payload of invalid) {
+      const res = await app.inject({ method: "POST", url: "/", payload });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(TaskTemplatesAdd).not.toHaveBeenCalled();
+  });
+
+  it("should answer 400 for invalid title, description, priority and checklist on update and persist nothing", async () => {
+    const template = makeTemplate(allProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(allProject);
+    const invalid: Record<string, unknown>[] = [
+      { title: "a".repeat(201) },
+      { description: "d".repeat(50001) },
+      { priority: "urgent" },
+      {
+        checklist: Array.from({ length: 26 }, (_, i) => ({
+          text: `item ${i}`,
+          done: false,
+        })),
+      },
+      { checklist: [{ text: "a".repeat(201), done: false }] },
+      { checklist: [{ text: "item", done: "yes" }] },
+    ];
+    for (const payload of invalid) {
+      const res = await app.inject({
+        method: "PUT",
+        url: `/${template.id}`,
+        payload,
+      });
+      expect(res.statusCode).toBe(400);
+    }
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
+    expect(template.title).toBe("Weekly report");
+  });
+
+  it("should answer 403 when moving from a source project where the user cannot update", async () => {
+    const template = makeTemplate(viewProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+      id === template.projectId ? viewProject : publicProject,
+    );
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${template.id}`,
+      payload: { projectId: publicProject.id },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
+    expect(template.projectId).toBe(viewProject.id);
+  });
+
+  it("should answer 400 when moving out of an archived source project", async () => {
+    const template = makeTemplate(archivedProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) =>
+      id === template.projectId ? archivedProject : publicProject,
+    );
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${template.id}`,
+      payload: { projectId: publicProject.id, title: "Moved" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Project is archived");
+    expect(TaskTemplatesReplace).not.toHaveBeenCalled();
+    expect(template.projectId).toBe(archivedProject.id);
+  });
 });
 
 describe("TaskTemplatesRoutes delete and create-instance", () => {
@@ -663,6 +757,16 @@ describe("TaskTemplatesRoutes delete and create-instance", () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it("should answer 400 when deleting a template in an archived project", async () => {
+    const template = makeTemplate(archivedProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(archivedProject);
+    const res = await app.inject({ method: "DELETE", url: `/${template.id}` });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe("Project is archived");
+    expect(TaskTemplatesDelete).not.toHaveBeenCalled();
   });
 
   it("should answer 403 when deleting with the update level (all required)", async () => {
@@ -779,6 +883,48 @@ describe("TaskTemplatesRoutes comments", () => {
       payload: {},
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it("should answer 400 for missing body, empty and oversized comment text on add and edit", async () => {
+    const template = makeTemplate(commentProject);
+    (TaskTemplatesGet as jest.Mock).mockResolvedValue(template);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(commentProject);
+    (getTemplateComment as jest.Mock).mockResolvedValue({
+      id: "c1",
+      userId: "user-1",
+      text: "mine",
+      dateCreated: "2026-10-01T00:00:00.000Z",
+    });
+    const noBody = await app.inject({
+      method: "POST",
+      url: `/${template.id}/comments`,
+    });
+    expect(noBody.statusCode).toBe(400);
+    const noBodyPut = await app.inject({
+      method: "PUT",
+      url: `/${template.id}/comments/c1`,
+    });
+    expect(noBodyPut.statusCode).toBe(400);
+    for (const payload of [
+      { text: "" },
+      { text: "a".repeat(10001) },
+      { text: 42 },
+    ]) {
+      const post = await app.inject({
+        method: "POST",
+        url: `/${template.id}/comments`,
+        payload: payload as Record<string, unknown>,
+      });
+      expect(post.statusCode).toBe(400);
+      const put = await app.inject({
+        method: "PUT",
+        url: `/${template.id}/comments/c1`,
+        payload: payload as Record<string, unknown>,
+      });
+      expect(put.statusCode).toBe(400);
+    }
+    expect(addTemplateComment).not.toHaveBeenCalled();
+    expect(updateTemplateComment).not.toHaveBeenCalled();
   });
 
   it("should reject editing someone else's comment (non-admin)", async () => {

@@ -13,12 +13,23 @@ import {
 import { isProjectVisibility, isProjectVisible } from "./ProjectVisibility";
 import {
   ProjectsDataAdd,
+  ProjectsDataClearInvalidTemplateStatuses,
   ProjectsDataDelete,
   ProjectsDataGet,
   ProjectsDataList,
+  ProjectsDataResetRemovedStatuses,
   ProjectsDataUpdate,
+  ProjectsDataUpdateName,
   ProjectsDataCountOpenTasks,
 } from "./ProjectsData";
+import { DbUtilsTransaction } from "../utils/DbUtils";
+import {
+  cascadeRenameName,
+  displayName,
+  isDescendantName,
+  isNameTakenIn,
+  normalizeName,
+} from "./ProjectHierarchy";
 import { TaskTemplatesListIdsByProject } from "../tasktemplates/TaskTemplatesData";
 import { TaskTemplatesSchedulerRefresh } from "../tasktemplates/TaskTemplatesScheduler";
 
@@ -126,7 +137,8 @@ export class ProjectsRoutes {
       } catch {
         return;
       }
-      if (!req.body.name) {
+      const name = normalizeName(req.body?.name || "");
+      if (!name) {
         return res.status(400).send({ error: "Missing: Name" });
       }
       if (
@@ -139,8 +151,14 @@ export class ProjectsRoutes {
       if (userAccessError) {
         return res.status(400).send({ error: userAccessError });
       }
+      const existingProjects = await ProjectsDataList();
+      if (isNameTakenIn(existingProjects, name)) {
+        return res.status(400).send({
+          error: `A project named "${displayName(name)}" already exists`,
+        });
+      }
       const project = new Project();
-      project.name = req.body.name;
+      project.name = name;
       project.description = req.body.description || "";
       if (req.body.visibility) {
         project.visibility = req.body.visibility;
@@ -173,6 +191,7 @@ export class ProjectsRoutes {
         visibility?: string;
         userAccess?: Array<string | { userId: string; permission?: string }>;
         archived?: boolean;
+        cascadeRename?: boolean;
       };
     }
     fastify.put<PutProject>("/:id", async (req, res) => {
@@ -204,6 +223,14 @@ export class ProjectsRoutes {
       ) {
         return res.status(400).send({ error: "Invalid visibility" });
       }
+      if (
+        req.body.cascadeRename !== undefined &&
+        typeof req.body.cascadeRename !== "boolean"
+      ) {
+        return res
+          .status(400)
+          .send({ error: "Invalid: cascadeRename (must be a boolean)" });
+      }
       if (req.body.archived === true && !project.archived) {
         const openTasks = await ProjectsDataCountOpenTasks(project.id);
         if (openTasks > 0) {
@@ -215,12 +242,48 @@ export class ProjectsRoutes {
       } else if (req.body.archived === false) {
         project.archived = false;
       }
-      if (req.body.name) {
-        project.name = req.body.name;
+      const oldName = normalizeName(project.name);
+      let newName = oldName;
+      let descendants: Project[] = [];
+      if (req.body.name !== undefined) {
+        newName = normalizeName(req.body.name || "");
+        if (!newName) {
+          return res.status(400).send({ error: "Missing: Name" });
+        }
+        const allProjects = await ProjectsDataList();
+        if (isNameTakenIn(allProjects, newName, project.id)) {
+          return res.status(400).send({
+            error: `A project named "${displayName(newName)}" already exists`,
+          });
+        }
+        descendants = allProjects.filter(
+          (p) =>
+            p.id !== project.id &&
+            isDescendantName(normalizeName(p.name), oldName),
+        );
       }
+      const nameChanged = newName !== oldName;
+      if (
+        nameChanged &&
+        req.body.cascadeRename === true &&
+        descendants.length > 0
+      ) {
+        const archived = descendants.filter((d) => d.archived);
+        if (archived.length > 0) {
+          const names = archived.map((d) => displayName(d.name)).join(", ");
+          return res.status(400).send({
+            error:
+              archived.length === 1
+                ? `Cannot rename: ${names} is archived — unarchive it first`
+                : `Cannot rename: ${names} are archived — unarchive them first`,
+          });
+        }
+      }
+      project.name = newName;
       if (req.body.description !== undefined) {
         project.description = req.body.description;
       }
+      let statusesChanged = false;
       if (req.body.statuses) {
         const catalog = await StatusesCatalogGet();
         const statusError = validateProjectStatusSelection(
@@ -231,6 +294,7 @@ export class ProjectsRoutes {
           return res.status(400).send({ error: statusError });
         }
         project.statuses = normalizeStatusSelection(req.body.statuses, catalog);
+        statusesChanged = true;
       }
       if (req.body.visibility) {
         project.visibility = req.body.visibility;
@@ -244,7 +308,27 @@ export class ProjectsRoutes {
         replaceUserAccess = normalizeUserAccess(req.body.userAccess);
         project.userAccess = replaceUserAccess;
       }
-      await ProjectsDataUpdate(project, replaceUserAccess);
+      await DbUtilsTransaction(async () => {
+        await ProjectsDataUpdate(project, replaceUserAccess);
+        if (nameChanged && req.body.cascadeRename === true) {
+          for (const child of descendants) {
+            await ProjectsDataUpdateName(
+              child.id,
+              cascadeRenameName(oldName, newName, child.name),
+            );
+          }
+        }
+        if (statusesChanged) {
+          await ProjectsDataResetRemovedStatuses(
+            project.id,
+            project.statuses,
+          );
+          await ProjectsDataClearInvalidTemplateStatuses(
+            project.id,
+            project.statuses,
+          );
+        }
+      });
       return res.status(201).send(project.toTransportJson());
     });
 
@@ -264,6 +348,19 @@ export class ProjectsRoutes {
       }
       if (project.isDefault) {
         return res.status(400).send({ error: "Cannot delete default project" });
+      }
+      const allProjects = await ProjectsDataList();
+      const projectName = normalizeName(project.name);
+      if (
+        allProjects.some(
+          (p) =>
+            p.id !== project.id &&
+            isDescendantName(normalizeName(p.name), projectName),
+        )
+      ) {
+        return res
+          .status(400)
+          .send({ error: "Cannot delete: delete or move the sub-projects first" });
       }
       // Optional reassignment: the project's tasks move to another project
       // instead of being deleted with it (tasks cannot land in an archived

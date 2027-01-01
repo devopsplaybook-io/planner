@@ -3,14 +3,18 @@ import { FastifyInstance } from "fastify";
 import fastifyMultipart from "@fastify/multipart";
 import { Readable, Writable } from "stream";
 import {
-  isCancelTaskRequest,
+  isCancelTransition,
   parseAssigneeUserId,
   parseDoneSince,
   parseFields,
+  parseLabels,
   parseLimit,
   parseOffset,
   parseProjectIds,
   resolveTaskStatus,
+  MAX_COMMENT_LENGTH,
+  MAX_IN_FILTER_ITEMS,
+  MAX_LABEL_FILTER_ITEMS,
   MAX_LABEL_LENGTH,
   MAX_LIST_LIMIT,
   MAX_TASK_CHECKLIST_ITEM_LENGTH,
@@ -21,6 +25,7 @@ import {
   TASK_PRIORITIES,
   TasksRoutes,
   validateAssigneeList,
+  validateCommentText,
   validateDependencies,
   validateLabelList,
   validateTaskChecklist,
@@ -60,27 +65,40 @@ import { Project, ProjectUserAccess } from "../model/Project";
 
 jest.mock("fs-extra");
 
-jest.mock("./TasksData", () => ({
-  TasksDataAdd: jest.fn(),
-  TasksDataDelete: jest.fn(),
-  TasksDataGet: jest.fn(),
-  TasksDataList: jest.fn(async () => []),
-  TasksDataTouch: jest.fn(),
-  TasksDataUpdate: jest.fn(),
-  addAssignee: jest.fn(),
-  removeAssignee: jest.fn(),
-  addComment: jest.fn(),
-  deleteComment: jest.fn(),
-  getComment: jest.fn(),
-  updateComment: jest.fn(),
-  replaceLabels: jest.fn(),
-  replaceDependencies: jest.fn(),
-  MutateTaskLabels: jest.fn(),
-  addDependency: jest.fn(),
-  addTaskAttachment: jest.fn(),
-  deleteTaskAttachment: jest.fn(),
-  getTaskAttachment: jest.fn(),
-}));
+jest.mock("./TasksData", () => {
+  const get = jest.fn();
+  return {
+    TasksDataAdd: jest.fn(),
+    TasksDataDelete: jest.fn(),
+    TasksDataGet: get,
+    TasksDataList: jest.fn(async () => []),
+    TasksDataListRefsByIds: jest.fn(async (ids: string[]) => {
+      const refs: { id: string; projectId: string }[] = [];
+      for (const id of ids) {
+        const task = await get(id);
+        if (task) {
+          refs.push({ id, projectId: task.projectId });
+        }
+      }
+      return refs;
+    }),
+    TasksDataTouch: jest.fn(),
+    TasksDataUpdate: jest.fn(),
+    addAssignee: jest.fn(),
+    removeAssignee: jest.fn(),
+    addComment: jest.fn(),
+    deleteComment: jest.fn(),
+    getComment: jest.fn(),
+    updateComment: jest.fn(),
+    replaceLabels: jest.fn(),
+    replaceDependencies: jest.fn(),
+    MutateTaskLabels: jest.fn(),
+    addDependency: jest.fn(),
+    addTaskAttachment: jest.fn(),
+    deleteTaskAttachment: jest.fn(),
+    getTaskAttachment: jest.fn(),
+  };
+});
 
 jest.mock("./TaskImprove", () => ({
   TaskImproveText: jest.fn(),
@@ -101,8 +119,25 @@ jest.mock("../users/UsersData", () => ({
   UsersDataGet: jest.fn(),
 }));
 
-jest.mock("../projects/ProjectsData", () => ({
-  ProjectsDataGet: jest.fn(),
+jest.mock("../projects/ProjectsData", () => {
+  const get = jest.fn();
+  return {
+    ProjectsDataGet: get,
+    ProjectsDataListByIds: jest.fn(async (ids: string[]) => {
+      const projects: unknown[] = [];
+      for (const id of ids) {
+        const project = await get(id);
+        if (project) {
+          projects.push(project);
+        }
+      }
+      return projects;
+    }),
+  };
+});
+
+jest.mock("../utils/DbUtils", () => ({
+  DbUtilsTransaction: jest.fn(async (fn: () => Promise<unknown>) => fn()),
 }));
 
 jest.mock("../notifications/Notifications", () => ({
@@ -166,6 +201,66 @@ describe("parseProjectIds", () => {
 
   it("should ignore a non-string value", () => {
     expect(parseProjectIds(42)).toBeUndefined();
+  });
+
+  it("should reject more than MAX_IN_FILTER_ITEMS distinct ids", () => {
+    const ids = Array.from(
+      { length: MAX_IN_FILTER_ITEMS },
+      (_, i) => `p-${i}`,
+    );
+    expect(parseProjectIds(ids.join(","))).toHaveLength(MAX_IN_FILTER_ITEMS);
+    expect(() => parseProjectIds([...ids, "p-extra"].join(","))).toThrow(
+      `Invalid: projectIds (must contain at most ${MAX_IN_FILTER_ITEMS} values)`,
+    );
+  });
+});
+
+describe("parseLabels", () => {
+  it("should return undefined for absent, empty or non-string values", () => {
+    expect(parseLabels(undefined)).toBeUndefined();
+    expect(parseLabels("")).toBeUndefined();
+    expect(parseLabels("  ")).toBeUndefined();
+    expect(parseLabels(42)).toBeUndefined();
+  });
+
+  it("should split, trim and de-duplicate labels preserving order", () => {
+    expect(parseLabels(" bug , ui, bug , urgent ")).toEqual([
+      "bug",
+      "ui",
+      "urgent",
+    ]);
+  });
+
+  it("should reject more than MAX_LABEL_FILTER_ITEMS distinct labels", () => {
+    const labels = Array.from(
+      { length: MAX_LABEL_FILTER_ITEMS },
+      (_, i) => `l-${i}`,
+    );
+    expect(parseLabels(labels.join(","))).toHaveLength(MAX_LABEL_FILTER_ITEMS);
+    expect(() => parseLabels([...labels, "extra"].join(","))).toThrow(
+      `Invalid: labels (must contain at most ${MAX_LABEL_FILTER_ITEMS} values)`,
+    );
+  });
+});
+
+describe("validateCommentText", () => {
+  it("should accept a valid comment unchanged", () => {
+    expect(validateCommentText("  hello  ")).toBe("  hello  ");
+  });
+
+  it("should reject missing, non-string or empty comments", () => {
+    for (const value of [undefined, null, 42, {}, ""]) {
+      expect(() => validateCommentText(value)).toThrow("Missing: text");
+    }
+  });
+
+  it("should reject comments longer than MAX_COMMENT_LENGTH", () => {
+    expect(validateCommentText("a".repeat(MAX_COMMENT_LENGTH))).toHaveLength(
+      MAX_COMMENT_LENGTH,
+    );
+    expect(() =>
+      validateCommentText("a".repeat(MAX_COMMENT_LENGTH + 1)),
+    ).toThrow("Invalid: text");
   });
 });
 
@@ -860,6 +955,22 @@ describe("TasksRoutes project visibility", () => {
   it("should answer 400 for an invalid doneSince", async () => {
     const res = await app.inject({ method: "GET", url: "/?doneSince=garbage" });
     expect(res.statusCode).toBe(400);
+    expect(TasksDataList).not.toHaveBeenCalled();
+  });
+
+  it("should answer 400 when projectIds or labels exceed their caps", async () => {
+    const projectIds = Array.from(
+      { length: MAX_IN_FILTER_ITEMS + 1 },
+      (_, i) => `p-${i}`,
+    ).join(",");
+    const labels = Array.from(
+      { length: MAX_LABEL_FILTER_ITEMS + 1 },
+      (_, i) => `l-${i}`,
+    ).join(",");
+    for (const url of [`/?projectIds=${projectIds}`, `/?labels=${labels}`]) {
+      const res = await app.inject({ method: "GET", url });
+      expect(res.statusCode).toBe(400);
+    }
     expect(TasksDataList).not.toHaveBeenCalled();
   });
 
@@ -2429,6 +2540,35 @@ describe("TasksRoutes project visibility", () => {
     expect(TasksDataAdd).not.toHaveBeenCalled();
   });
 
+  it("should remove copied attachment files when saving the clone fails", async () => {
+    const project = makeProject("public", []);
+    const task = makeTask(project);
+    task.attachments = [
+      {
+        id: "att-1",
+        fileName: "spec.pdf",
+        filePath: "/data/attachments/tasks/att-1.pdf",
+        dateCreated: "2026-09-01T00:00:00.000Z",
+      },
+    ];
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    (TasksDataAdd as jest.Mock).mockRejectedValueOnce(new Error("db down"));
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
+    const mockFs = require("fs-extra") as any;
+    mockFs.pathExists.mockResolvedValue(true);
+    mockFs.copy.mockResolvedValue(undefined);
+    mockFs.remove.mockClear();
+
+    const res = await app.inject({ method: "POST", url: `/${task.id}/clone` });
+
+    expect(res.statusCode).toBe(500);
+    expect(addTaskAttachment).not.toHaveBeenCalled();
+    expect(mockFs.copy).toHaveBeenCalledTimes(1);
+    const copyPath = mockFs.copy.mock.calls[0][1] as string;
+    expect(mockFs.remove).toHaveBeenCalledWith(copyPath);
+  });
+
   // ==================== IMPROVE ====================
   it("should return the improved text", async () => {
     (TaskImproveText as jest.Mock).mockResolvedValue({
@@ -3056,29 +3196,63 @@ describe("TasksRoutes with recurrence removed", () => {
   });
 });
 
-describe("isCancelTaskRequest", () => {
-  it("should detect the cancel signature (status Done + new cancelled suffix)", () => {
+describe("isCancelTransition", () => {
+  it("should detect a cancel when the suffix is added before marking Done", () => {
     expect(
-      isCancelTaskRequest({ status: "Done", title: "Task [cancelled]" }, "Task"),
+      isCancelTransition(
+        { status: "To Do", title: "Task" },
+        { status: "To Do", title: "Task [cancelled]" },
+      ),
+    ).toBe(false);
+    expect(
+      isCancelTransition(
+        { status: "To Do", title: "Task [cancelled]" },
+        { status: "Done", title: "Task [cancelled]" },
+      ),
+    ).toBe(true);
+  });
+
+  it("should detect a cancel when Done is set before adding the suffix", () => {
+    expect(
+      isCancelTransition(
+        { status: "Done", title: "Task" },
+        { status: "Done", title: "Task [cancelled]" },
+      ),
     ).toBe(true);
   });
 
   it("should not detect a plain status move or a plain rename", () => {
-    expect(isCancelTaskRequest({ status: "Done" }, "Task")).toBe(false);
-    expect(isCancelTaskRequest({ title: "Task [cancelled]" }, "Task")).toBe(
-      false,
-    );
-    expect(isCancelTaskRequest({ status: "Done", title: "Task" }, "Task")).toBe(
-      false,
-    );
-    expect(isCancelTaskRequest({}, "Task")).toBe(false);
+    expect(
+      isCancelTransition(
+        { status: "To Do", title: "Task" },
+        { status: "Done", title: "Task" },
+      ),
+    ).toBe(false);
+    expect(
+      isCancelTransition(
+        { status: "To Do", title: "Task" },
+        { status: "To Do", title: "Task [cancelled]" },
+      ),
+    ).toBe(false);
+    expect(
+      isCancelTransition({ status: "Done", title: "Task" }, {}),
+    ).toBe(false);
   });
 
-  it("should not detect a re-cancel where the title already had the suffix", () => {
+  it("should not detect a re-cancel on an already-cancelled task", () => {
     expect(
-      isCancelTaskRequest(
+      isCancelTransition(
         { status: "Done", title: "Task [cancelled]" },
-        "Task [cancelled]",
+        { status: "Done", title: "Task [cancelled] [cancelled]" },
+      ),
+    ).toBe(false);
+  });
+
+  it("should treat a cancelled task moved to Done again as a new cancel only when the suffix is re-added", () => {
+    expect(
+      isCancelTransition(
+        { status: "Done", title: "Task [cancelled]" },
+        { status: "Done", title: "Task [cancelled]" },
       ),
     ).toBe(false);
   });
@@ -3287,6 +3461,26 @@ describe("TasksRoutes project permission levels", () => {
     expect(res.statusCode).toBe(201);
   });
 
+  it("should block the second step of a two-step Cancel flow for an update-level user", async () => {
+    (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
+    const project = projectWithLevel("update");
+    const task = makeTask(project);
+    task.status = "To Do";
+    task.title = "Task [cancelled]";
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    const res = await app.inject({
+      method: "PUT",
+      url: `/${task.id}`,
+      payload: { status: "Done" },
+    });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe(
+      "Access Denied: this action requires the all permission on the project",
+    );
+    expect(TasksDataUpdate).not.toHaveBeenCalled();
+  });
+
   // ==================== DELETE (all) ====================
   it("should require the all level to delete a task", async () => {
     for (const [permission, expected] of [
@@ -3355,6 +3549,40 @@ describe("TasksRoutes project permission levels", () => {
         expect(addComment).not.toHaveBeenCalled();
       }
     }
+  });
+
+  it("should answer 400 for invalid comment payloads on add and edit", async () => {
+    const project = projectWithLevel("comment");
+    const task = makeTask(project);
+    (TasksDataGet as jest.Mock).mockResolvedValue(task);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
+    (getComment as jest.Mock).mockResolvedValue({
+      id: "comment-1",
+      userId: "user-1",
+      text: "hi",
+    });
+    const invalid: unknown[] = [
+      {},
+      { text: 42 },
+      { text: "" },
+      { text: "a".repeat(MAX_COMMENT_LENGTH + 1) },
+    ];
+    for (const payload of invalid) {
+      const post = await app.inject({
+        method: "POST",
+        url: `/${task.id}/comments`,
+        payload: payload as Record<string, unknown>,
+      });
+      expect(post.statusCode).toBe(400);
+      const put = await app.inject({
+        method: "PUT",
+        url: `/${task.id}/comments/comment-1`,
+        payload: payload as Record<string, unknown>,
+      });
+      expect(put.statusCode).toBe(400);
+    }
+    expect(addComment).not.toHaveBeenCalled();
+    expect(updateComment).not.toHaveBeenCalled();
   });
 
   it("should let a comment user edit and delete their own comment", async () => {

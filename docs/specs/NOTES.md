@@ -22,7 +22,8 @@ exactly one project and has the following attributes:
 
 [x] Label rules: note labels follow the task label rules — each name is trimmed, must be non-empty and at most 100 characters, duplicates are dropped preserving the first occurrence, and invalid input answers 400. A note create (with its labels) is transactional: a failing label leaves no note behind.
 
-[x] Attachments: an upload larger than the configured `ATTACHMENT_MAX_SIZE` answers 413, removes the partial file and records no attachment; a file exactly at the limit is accepted. Attachment payloads never expose server file paths; downloads stream by attachment id with an RFC 6266 `Content-Disposition` carrying an ASCII fallback plus a UTF-8 `filename*`, so non-ASCII names download with their exact name.
+[x] Attachments: an upload larger than the configured `ATTACHMENT_MAX_SIZE` answers 413, removes the partial file and records no attachment; a file exactly at the limit is accepted. Attachment payloads never expose server file paths; downloads stream by attachment id with an RFC 6266 `Content-Disposition` carrying an ASCII fallback plus a UTF-8 `filename*`, so non-ASCII names download with their exact name. Inline audio attachments (e.g. `.mp3`) are served with their audio content type (`audio/mpeg`) under the sandbox CSP.
+[x] Field validation: note create and update validate the title (non-empty, at most 200 characters) and description (at most 50,000 characters); invalid input answers 400 and persists nothing. Comment text must be a non-empty string of at most 10,000 characters (400 otherwise). Duplicate label inserts are ignored by the database constraint instead of failing the write.
 
 [x] Notes list: notes are displayed as cards showing the title, creation date, a description preview of up to 5 lines, labels and the comment count; cards have a minimum height so notes without a description remain readable and clickable.
 
@@ -44,4 +45,4 @@ exactly one project and has the following attributes:
 - [x] A note the user cannot see answers 404 on the note API, like a missing note.
 - [x] Creating a note requires the target project to be visible to the user; updating, deleting and interacting with a note (comments, labels, attachments) requires the note to be visible to the user; changing the project requires the user to have the update permission on the target project (which must also be visible to the user).
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | 2027-01-01_

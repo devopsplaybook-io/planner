@@ -6,9 +6,11 @@ import {
 import {
   DbUtilsExecSQL,
   DbUtilsQuerySQL,
+  DbUtilsQuerySQLIn,
   DbUtilsGetType,
   DbUtilsTransaction,
 } from "../utils/DbUtils";
+export { buildInPlaceholders } from "../utils/DbUtils";
 import { visibleProjectsCondition } from "../projects/ProjectVisibility";
 import { removeFilesQuietly } from "../utils/FileUtils";
 
@@ -488,11 +490,6 @@ export async function getTaskAttachment(attachmentId: string): Promise<{
 
 // ==================== HELPERS ====================
 
-/** IN (...) placeholder list for a batch of ids ("?" style). */
-export function buildInPlaceholders(count: number): string {
-  return Array.from({ length: count }, () => "?").join(", ");
-}
-
 /**
  * Hydrates a list of task rows with their children in a bounded number of
  * queries (one per child type, batched with IN (...)) instead of four
@@ -517,54 +514,32 @@ async function enrichTasks(
     return tasks;
   }
   const dbType = DbUtilsGetType();
-  const placeholders = buildInPlaceholders(tasks.length);
   const ids = tasks.map((t) => t.id);
   const byId = new Map(tasks.map((t) => [t.id, t]));
 
   const [assigneeRows, commentRows, attachmentRows, labelRows, dependencyRows] =
     await Promise.all([
       !fields || fields.has("assignees")
-        ? DbUtilsQuerySQL(
-            SQL_QUERIES.GET_ASSIGNEES_BY_TASK_IDS[dbType].replace(
-              ":ids",
-              placeholders,
-            ),
+        ? DbUtilsQuerySQLIn(
+            SQL_QUERIES.GET_ASSIGNEES_BY_TASK_IDS[dbType],
             ids,
           )
         : Promise.resolve([]),
       !fields || fields.has("comments")
-        ? DbUtilsQuerySQL(
-            SQL_QUERIES.GET_COMMENTS_BY_TASK_IDS[dbType].replace(
-              ":ids",
-              placeholders,
-            ),
-            ids,
-          )
+        ? DbUtilsQuerySQLIn(SQL_QUERIES.GET_COMMENTS_BY_TASK_IDS[dbType], ids)
         : Promise.resolve([]),
       !fields || fields.has("attachments")
-        ? DbUtilsQuerySQL(
-            SQL_QUERIES.GET_ATTACHMENTS_BY_TASK_IDS[dbType].replace(
-              ":ids",
-              placeholders,
-            ),
+        ? DbUtilsQuerySQLIn(
+            SQL_QUERIES.GET_ATTACHMENTS_BY_TASK_IDS[dbType],
             ids,
           )
         : Promise.resolve([]),
       !fields || fields.has("labels")
-        ? DbUtilsQuerySQL(
-            SQL_QUERIES.GET_LABELS_BY_TASK_IDS[dbType].replace(
-              ":ids",
-              placeholders,
-            ),
-            ids,
-          )
+        ? DbUtilsQuerySQLIn(SQL_QUERIES.GET_LABELS_BY_TASK_IDS[dbType], ids)
         : Promise.resolve([]),
       !fields || fields.has("dependencies")
-        ? DbUtilsQuerySQL(
-            SQL_QUERIES.GET_DEPENDENCIES_BY_TASK_IDS[dbType].replace(
-              ":ids",
-              placeholders,
-            ),
+        ? DbUtilsQuerySQLIn(
+            SQL_QUERIES.GET_DEPENDENCIES_BY_TASK_IDS[dbType],
             ids,
           )
         : Promise.resolve([]),
@@ -613,17 +588,25 @@ async function enrichTasks(
 async function getAttachments(
   taskIds: string[],
 ): Promise<{ filePath: string }[]> {
-  if (taskIds.length === 0) {
-    return [];
-  }
-  const rows = await DbUtilsQuerySQL(
-    SQL_QUERIES.GET_ATTACHMENTS_BY_TASK_IDS[DbUtilsGetType()].replace(
-      ":ids",
-      buildInPlaceholders(taskIds.length),
-    ),
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_ATTACHMENTS_BY_TASK_IDS[DbUtilsGetType()],
     taskIds,
   );
   return rows.map((r) => ({ filePath: r.filePath }));
+}
+
+/** Minimal task references for dependency validation: id and projectId. */
+export async function TasksDataListRefsByIds(
+  ids: string[],
+): Promise<{ id: string; projectId: string }[]> {
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_TASK_REFS_BY_IDS[DbUtilsGetType()],
+    ids,
+  );
+  return rows.map((r) => ({
+    id: r.id as string,
+    projectId: r.projectId as string,
+  }));
 }
 
 // ==================== SQL ====================
@@ -632,6 +615,10 @@ const SQL_QUERIES = {
   GET_TASK: {
     postgres: 'SELECT * FROM tasks WHERE "id" = $1',
     sqlite: "SELECT * FROM tasks WHERE id = ?",
+  },
+  GET_TASK_REFS_BY_IDS: {
+    postgres: 'SELECT "id", "projectId" FROM tasks WHERE "id" IN (:ids)',
+    sqlite: "SELECT id, projectId FROM tasks WHERE id IN (:ids)",
   },
   INSERT_TASK: {
     postgres:
