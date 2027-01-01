@@ -27,6 +27,52 @@ const MODEL_DOWNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 const DECODE_TIMEOUT_MS = 5 * 60 * 1000;
 const WHISPER_TIMEOUT_MS = 15 * 60 * 1000;
 const RSS_SAMPLE_MS = 100;
+const MODEL_NAME_PATTERN = /^ggml-[a-zA-Z0-9._-]+$/;
+
+/** Bench model names are plain filenames, never paths. */
+export function ValidateModelName(model: string): string {
+  if (!MODEL_NAME_PATTERN.test(model)) {
+    throw new Error(`Invalid model name: ${model}`);
+  }
+  return model;
+}
+
+/** Resolves a model file and asserts it stays directly under modelsDir. */
+export function ResolveModelFile(modelsDir: string, model: string): string {
+  ValidateModelName(model);
+  const base = path.resolve(modelsDir);
+  const file = path.resolve(base, `${model}.bin`);
+  const relative = path.relative(base, file);
+  if (
+    !relative ||
+    relative.startsWith("..") ||
+    path.isAbsolute(relative) ||
+    relative.includes(path.sep)
+  ) {
+    throw new Error(`Invalid model path: ${model}`);
+  }
+  return file;
+}
+
+/** Model downloads must use HTTPS; plain HTTP is allowed only locally. */
+export function ValidateModelsBaseUrl(raw: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`Invalid models base URL: ${raw}`);
+  }
+  if (parsed.protocol === "https:") {
+    return parsed.toString().replace(/\/+$/, "");
+  }
+  if (
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+  ) {
+    return parsed.toString().replace(/\/+$/, "");
+  }
+  throw new Error(`Invalid models base URL: ${raw}`);
+}
 
 interface BenchOptions {
   audioDir: string;
@@ -187,6 +233,8 @@ function parseArgs(argv: string[]): BenchOptions {
   if (!opts.audioDir) {
     throw new Error("--audio-dir is required");
   }
+  opts.models.forEach(ValidateModelName);
+  opts.modelsBaseUrl = ValidateModelsBaseUrl(opts.modelsBaseUrl);
   return opts;
 }
 
@@ -303,7 +351,7 @@ async function ensureModel(
   opts: BenchOptions,
   model: string,
 ): Promise<{ file: string; downloaded: boolean }> {
-  const file = path.join(opts.modelsDir, `${model}.bin`);
+  const file = ResolveModelFile(opts.modelsDir, model);
   if (fs.existsSync(file)) {
     return { file, downloaded: false };
   }
@@ -719,7 +767,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(`[bench] ${error?.message || error}`);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(`[bench] ${error?.message || error}`);
+    process.exit(1);
+  });
+}

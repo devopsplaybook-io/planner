@@ -1,4 +1,4 @@
-import * as childProcess from "child_process";
+import type { Span } from "@opentelemetry/api";
 import * as fs from "fs-extra";
 import * as path from "path";
 import { Config } from "../Config";
@@ -32,6 +32,8 @@ import {
   DictationTelemetryRecordSummary,
   DictationTelemetryStartSpan,
 } from "./DictationTelemetry";
+import { SttWhisperCppScheduleBatch } from "./SttWhisperCpp";
+import { RunBoundedProcess } from "./ProcessCapture";
 
 const logger = console;
 
@@ -42,6 +44,7 @@ const MAX_ACTION_ITEMS = 25;
 const MAX_DECISION_CHARS = 500;
 const MAX_ACTION_TITLE_CHARS = 200;
 const MAX_ACTION_DESCRIPTION_CHARS = 5000;
+const SUMMARY_CHUNK_CONCURRENCY = 4;
 const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
 const FFPROBE_TIMEOUT_MS = 60 * 1000;
 const SILENCE_NOISE_DB = -35;
@@ -178,49 +181,12 @@ export function ParseSilenceDetectOutput(output: string): AudioSilence[] {
 
 // ── Process helpers ──────────────────────────────────────────────────────────
 
-interface ProcessResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-
 function runProcess(
   command: string,
   args: string[],
   timeoutMs: number,
-): Promise<ProcessResult> {
-  return new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    const child = childProcess.spawn(command, args);
-    child.stdout.on("data", (chunk) => {
-      if (stdout.length < 1024 * 1024) {
-        stdout += chunk;
-      }
-    });
-    child.stderr.on("data", (chunk) => {
-      if (stderr.length < 1024 * 1024) {
-        stderr += chunk;
-      }
-    });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.once("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error(`${command} timed out after ${timeoutMs} ms`));
-        return;
-      }
-      resolve({ code, stdout, stderr });
-    });
-  });
+): ReturnType<typeof RunBoundedProcess> {
+  return RunBoundedProcess(command, args, timeoutMs);
 }
 
 /** Duration of any audio file via ffprobe; null when it cannot be read. */
@@ -485,36 +451,48 @@ export async function SummarizeMeeting(
   if (chunks.length === 0) {
     return { summary: "", decisions: [], actionItems: [] };
   }
-  const partials: MeetingSummary[] = [];
-  for (let index = 0; index < chunks.length; index++) {
-    const chunk = chunks[index];
-    const prompt = [
-      languageHint(language),
-      `This is part ${index + 1} of ${chunks.length} of a meeting transcript.`,
-      "Summarize this part, list the decisions made in it and the follow-up tasks.",
-      "Transcript part:",
-      chunk,
-    ]
-      .filter(Boolean)
-      .join("\n");
-    try {
-      const content = await DictationLlmComplete(
-        MEETING_SUMMARY_SYSTEM_PROMPT,
-        prompt,
-        ComputeActionMaxTokens(chunk),
-      );
-      const parsed = ParseMeetingSummary(content);
-      if (parsed) {
-        partials.push(parsed);
-      }
-    } catch (error) {
-      logger.warn(
-        `[Dictation] Summary chunk ${index + 1}/${chunks.length} failed: ${(error as Error).message}`,
-      );
+  const results: (MeetingSummary | null)[] = Array.from(
+    { length: chunks.length },
+    () => null,
+  );
+  for (let start = 0; start < chunks.length; start += SUMMARY_CHUNK_CONCURRENCY) {
+    const group = chunks.slice(start, start + SUMMARY_CHUNK_CONCURRENCY);
+    const groupResults = await Promise.all(
+      group.map(async (chunk, offset) => {
+        const index = start + offset;
+        const prompt = [
+          languageHint(language),
+          `This is part ${index + 1} of ${chunks.length} of a meeting transcript.`,
+          "Summarize this part, list the decisions made in it and the follow-up tasks.",
+          "Transcript part:",
+          chunk,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        try {
+          const content = await DictationLlmComplete(
+            MEETING_SUMMARY_SYSTEM_PROMPT,
+            prompt,
+            ComputeActionMaxTokens(chunk),
+          );
+          return ParseMeetingSummary(content);
+        } catch (error) {
+          logger.warn(
+            `[Dictation] Summary chunk ${index + 1}/${chunks.length} failed: ${(error as Error).message}`,
+          );
+          return null;
+        }
+      }),
+    );
+    for (let offset = 0; offset < groupResults.length; offset++) {
+      results[start + offset] = groupResults[offset];
     }
   }
+  const partials = results.filter(
+    (partial): partial is MeetingSummary => partial !== null,
+  );
   if (partials.length === 0) {
-    return { summary: "", decisions: [], actionItems: [] };
+    throw new Error("Meeting summary failed");
   }
   if (partials.length === 1) {
     return partials[0];
@@ -622,7 +600,9 @@ async function buildPlanIfNeeded(
   if (!durationMs || durationMs <= 0) {
     throw new MeetingJobError("Could not read the audio duration");
   }
-  const silences = await DetectSilences(audioPath);
+  const silences = await SttWhisperCppScheduleBatch(() =>
+    DetectSilences(audioPath),
+  );
   const targetMs = Math.max(1, cfg.DICTATION_IMPORT_SEGMENT_SECONDS) * 1000;
   const plan = BuildChunkPlan(durationMs, silences, {
     targetMs,
@@ -645,6 +625,7 @@ async function transcribeChunk(
   record: DictationJobRecord,
   chunk: DictationChunk,
   wavPath: string,
+  parentSpan?: Span,
 ): Promise<TimestampedTranscriptSegment[]> {
   await CutAudioChunk(record.audioPath as string, wavPath, chunk);
   try {
@@ -652,7 +633,7 @@ async function transcribeChunk(
       wavPath,
       "audio/wav",
       record.language,
-      { priority: "batch" },
+      { priority: "batch", parentSpan },
     );
     const segments = result.segments
       ? result.segments.map((segment) => ({
@@ -665,6 +646,10 @@ async function transcribeChunk(
   } finally {
     await fs.remove(wavPath).catch(() => undefined);
   }
+}
+
+function shouldKeepAudio(record: DictationJobRecord, cfg: Config): boolean {
+  return !!record.audioRetained && cfg.DICTATION_AUDIO_KEEP_MAX_MB > 0;
 }
 
 function deleteAudioAfterJob(
@@ -729,7 +714,12 @@ export async function RunMeetingJob(jobId: string): Promise<void> {
       const wavPath = path.join(workDir, `${index}.wav`);
       const chunkStart = Date.now();
       try {
-        const segments = await transcribeChunk(record, chunk, wavPath);
+        const segments = await transcribeChunk(
+          record,
+          chunk,
+          wavPath,
+          root.span ?? undefined,
+        );
         transcript.push(...segments);
         DictationTelemetryRecordChunk(
           "batch",
@@ -778,7 +768,7 @@ export async function RunMeetingJob(jobId: string): Promise<void> {
       actions,
     });
 
-    if (!record.audioRetained || cfg.DICTATION_AUDIO_KEEP_MAX_MB <= 0) {
+    if (!shouldKeepAudio(record, cfg)) {
       await deleteAudioAfterJob(record, Date.now());
       audioPath = null;
     }
@@ -801,7 +791,7 @@ export async function RunMeetingJob(jobId: string): Promise<void> {
     );
     try {
       // Default retention: the audio is deleted even when the job fails
-      if (!record.audioRetained) {
+      if (!shouldKeepAudio(record, cfg)) {
         await deleteAudioAfterJob(record, Date.now());
       }
     } catch {

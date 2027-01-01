@@ -43,10 +43,19 @@ jest.mock("./Dictation", () => ({
 }));
 
 jest.mock("./DictationRoutes", () => ({
-  NormalizeLanguage: jest.fn(
-    (requested: string | undefined, fallback: string) => {
-      const value = (requested || "").trim() || fallback;
-      return !value || value === "auto" ? null : value;
+  ResolveDictationLanguage: jest.fn(
+    (raw: string | undefined, config: Config) => {
+      const value = (raw || "").trim() || config.DICTATION_LANGUAGE;
+      if (!value || value === "auto") {
+        return { language: null, valid: true };
+      }
+      const code = value.toLowerCase();
+      const allowed = (config.DICTATION_LANGUAGES || []).map((entry) =>
+        entry.toLowerCase(),
+      );
+      return allowed.includes(code)
+        ? { language: code, valid: true }
+        : { language: null, valid: false };
     },
   ),
 }));
@@ -362,5 +371,124 @@ describe("DictationImportRoutes", () => {
     expect(DictationDataCreate).toHaveBeenCalledWith(
       expect.objectContaining({ audioRetained: false }),
     );
+  });
+
+  it("rejects an unsupported language and removes the temp file", async () => {
+    const body = upload({ language: "xx" });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: "Invalid: language" });
+    expect(fs.remove).toHaveBeenCalled();
+    expect(DictationDataCreate).not.toHaveBeenCalled();
+  });
+
+  it("accepts the auto language", async () => {
+    const body = upload({ language: "auto" });
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(202);
+    expect(DictationDataCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ language: null }),
+    );
+  });
+
+  it("rejects a recording shorter than the import minimum", async () => {
+    (ProbeAudioDurationMs as jest.Mock).mockResolvedValue(5000);
+    const body = upload();
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: "Audio is shorter than the import minimum",
+    });
+    expect(DictationDataCreate).not.toHaveBeenCalled();
+    expect(fs.remove).toHaveBeenCalled();
+  });
+
+  it("allows short audio when the import minimum is disabled", async () => {
+    const previous = config.DICTATION_IMPORT_MIN_DURATION_SECONDS;
+    config.DICTATION_IMPORT_MIN_DURATION_SECONDS = 0;
+    try {
+      (ProbeAudioDurationMs as jest.Mock).mockResolvedValue(1000);
+      const body = upload();
+      const res = await app.inject({
+        method: "POST",
+        url: "/",
+        headers: { "content-type": body.contentType },
+        payload: body.body,
+      });
+      expect(res.statusCode).toBe(202);
+    } finally {
+      config.DICTATION_IMPORT_MIN_DURATION_SECONDS = previous;
+    }
+  });
+
+  it("rejects an oversized upload with 413 and removes the temp file", async () => {
+    const previous = config.DICTATION_IMPORT_MAX_MB;
+    config.DICTATION_IMPORT_MAX_MB = 0;
+    try {
+      (DictationDataGetByClientId as jest.Mock).mockResolvedValue(null);
+      (DictationDataGetInFlightForUser as jest.Mock).mockResolvedValue(null);
+      const body = upload();
+      const res = await app.inject({
+        method: "POST",
+        url: "/",
+        headers: { "content-type": body.contentType },
+        payload: body.body,
+      });
+      expect(res.statusCode).toBe(413);
+      expect(DictationDataCreate).not.toHaveBeenCalled();
+      expect(fs.remove).toHaveBeenCalled();
+    } finally {
+      config.DICTATION_IMPORT_MAX_MB = previous;
+    }
+  });
+
+  it("maps a concurrent processing import to 409 and a duplicate clientId to 202", async () => {
+    const { DbUtilsIsUniqueViolation } = jest.requireActual("../utils/DbUtils");
+    const uniqueError = Object.assign(new Error("UNIQUE constraint failed"), {
+      code: "SQLITE_CONSTRAINT_UNIQUE",
+    });
+    expect(DbUtilsIsUniqueViolation(uniqueError)).toBe(true);
+    const { DictationDataCreate: create } = jest.requireMock("./DictationData");
+    (create as jest.Mock).mockRejectedValueOnce(uniqueError);
+    const body = upload();
+    const conflict = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": body.contentType },
+      payload: body.body,
+    });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual({
+      error: "An import is already in progress",
+    });
+
+    (create as jest.Mock).mockRejectedValueOnce(uniqueError);
+    (DictationDataGetByClientId as jest.Mock)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: "job-old" });
+    const retriedBody = upload({ clientId: "client-1" });
+    const retried = await app.inject({
+      method: "POST",
+      url: "/",
+      headers: { "content-type": retriedBody.contentType },
+      payload: retriedBody.body,
+    });
+    expect(retried.statusCode).toBe(202);
+    expect(retried.json()).toEqual({ jobId: "job-old" });
   });
 });

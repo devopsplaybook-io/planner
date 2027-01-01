@@ -21,9 +21,10 @@ import {
   DictationDataListRecent,
   DictationDataListResumable,
   DictationDataListResumableMeeting,
-  DictationDataMarkConverted,
+  DictationDataClaimConverted,
   DictationDataMarkInterruptedBeforeStt,
   DictationDataSetArchived,
+  DictationDataSetConvertedTarget,
   DictationDataSetAudioState,
   DictationDataSetSummaryResult,
   DictationDataUpdate,
@@ -78,6 +79,12 @@ describe("DictationData (sqlite)", () => {
     db.exec(
       await fs.readFile(
         path.join(__dirname, "..", "..", "sql", "sqlite", "init-0029.sql"),
+        "utf-8",
+      ),
+    );
+    db.exec(
+      await fs.readFile(
+        path.join(__dirname, "..", "..", "sql", "sqlite", "init-0034.sql"),
         "utf-8",
       ),
     );
@@ -447,7 +454,19 @@ describe("DictationData (sqlite)", () => {
     await expect(
       DictationDataListResumableMeeting(),
     ).resolves.toMatchObject([{ id: "job-meeting" }]);
-    await DictationDataMarkConverted("job-meeting", "task", "task-9");
+    await expect(
+      DictationDataClaimConverted("job-meeting", "user-1", "task"),
+    ).resolves.toBe(1);
+    await expect(
+      DictationDataClaimConverted("job-meeting", "user-1", "note"),
+    ).resolves.toBe(0);
+    expect(await DictationDataGet("job-meeting")).toMatchObject({
+      convertedType: "task",
+      convertedTargetId: null,
+    });
+    await expect(
+      DictationDataSetConvertedTarget("job-meeting", "user-1", "task-9"),
+    ).resolves.toBe(1);
     expect((await DictationDataGet("job-meeting"))?.convertedTargetId).toBe(
       "task-9",
     );
@@ -480,5 +499,225 @@ describe("DictationData (sqlite)", () => {
     await expect(DictationDataDelete("job-b", "user-1")).resolves.toBe(1);
     expect(await DictationDataGet("job-b")).toBeNull();
     await expect(DictationDataDelete("job-b", "user-1")).resolves.toBe(0);
+  });
+
+  it("should allow only one processing meeting per user", async () => {
+    await DictationDataCreate(
+      createInput({
+        id: "job-m1",
+        source: "import",
+        jobKind: "meeting",
+      }),
+    );
+    await expect(
+      DictationDataCreate(
+        createInput({
+          id: "job-m2",
+          source: "import",
+          jobKind: "meeting",
+        }),
+      ),
+    ).rejects.toBeTruthy();
+    // Another user is independent
+    await expect(
+      DictationDataCreate(
+        createInput({
+          id: "job-m3",
+          userId: "user-2",
+          source: "import",
+          jobKind: "meeting",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+    await DictationDataUpdate("job-m1", { status: "done", stage: null });
+    await expect(
+      DictationDataCreate(
+        createInput({
+          id: "job-m2",
+          source: "import",
+          jobKind: "meeting",
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("should list import meeting jobs when filtering by import", async () => {
+    await DictationDataCreate(
+      createInput({ id: "job-dict", source: "dictation" }),
+    );
+    await DictationDataCreate(
+      createInput({
+        id: "job-import",
+        source: "import",
+        jobKind: "meeting",
+        status: "done",
+        stage: null,
+      }),
+    );
+    const imports = await DictationDataListRecent("user-1", "import", 10);
+    expect(imports.map((job) => job.id)).toEqual(["job-import"]);
+    const dictations = await DictationDataListRecent(
+      "user-1",
+      "dictation",
+      10,
+    );
+    expect(dictations.map((job) => job.id)).toEqual(["job-dict"]);
+  });
+
+  it("should return narrow list rows with a bounded preview", async () => {
+    const longText = "A".repeat(500);
+    await DictationDataCreate(
+      createInput({ id: "job-list", status: "done", stage: null }),
+    );
+    await DictationDataUpdate("job-list", {
+      rawTranscript: "raw start " + "B".repeat(500),
+      polishedText: longText,
+      polished: true,
+      actions: [{ type: "create_task", title: "Task", description: "" }],
+      actionsAvailable: true,
+      segments: [
+        { text: "seg", fromMs: 0, toMs: 100, confidence: 0.5 },
+      ],
+    });
+    await DictationDataUpdateProgress("job-list", {
+      segmentsDone: 1,
+      segmentsTotal: 1,
+      transcriptSegments: [{ fromMs: 0, toMs: 1000, text: "seg" }],
+      stage: null,
+    });
+    const recent = await DictationDataListRecent("user-1", "dictation", 10);
+    const listRow = recent.find((job) => job.id === "job-list");
+    expect(listRow).toBeDefined();
+    expect(listRow?.preview).toHaveLength(240);
+    expect(listRow?.preview).not.toBe(longText);
+    expect(listRow?.hasRaw).toBe(true);
+    expect(listRow?.hasPolishedText).toBe(true);
+    expect(listRow).not.toHaveProperty("rawTranscript");
+    expect(listRow).not.toHaveProperty("polishedText");
+    expect(listRow).not.toHaveProperty("actions");
+    expect(listRow).not.toHaveProperty("transcriptSegments");
+
+    const inbox = await DictationDataListInbox("user-1", { limit: 10 });
+    const inboxRow = inbox.jobs.find((job) => job.id === "job-list");
+    expect(inboxRow?.preview).toHaveLength(240);
+    expect(inboxRow).not.toHaveProperty("rawTranscript");
+
+    const detail = await DictationDataGet("job-list");
+    expect(detail?.rawTranscript).toBe("raw start " + "B".repeat(500));
+    expect(detail?.polishedText).toBe(longText);
+    expect(detail?.actions).toHaveLength(1);
+    expect(detail?.segments).toHaveLength(1);
+  });
+
+  it("should exclude in-flight and non-retained jobs from kept audio", async () => {
+    await DictationDataCreate(
+      createInput({
+        id: "job-processing",
+        audioPath: "/data/p.wav",
+        audioRetained: true,
+      }),
+    );
+    await DictationDataCreate(
+      createInput({
+        id: "job-queued",
+        source: "import",
+        jobKind: "meeting",
+        stage: "queued",
+        audioPath: "/data/q.wav",
+        audioRetained: true,
+      }),
+    );
+    await DictationDataCreate(
+      createInput({
+        id: "job-not-retained",
+        status: "done",
+        stage: null,
+        audioPath: "/data/n.wav",
+        audioRetained: false,
+      }),
+    );
+    await DictationDataCreate(
+      createInput({
+        id: "job-kept",
+        status: "done",
+        stage: null,
+        audioPath: "/data/k.wav",
+        audioRetained: true,
+      }),
+    );
+    const kept = await DictationDataListKeptAudio("user-1");
+    expect(kept.map((job) => job.id)).toEqual(["job-kept"]);
+    expect(Object.keys(kept[0]).sort()).toEqual(
+      [
+        "id",
+        "userId",
+        "audioPath",
+        "audioRetained",
+        "status",
+        "expiresAt",
+        "dateCreated",
+      ].sort(),
+    );
+  });
+
+  it("should keep rows whose retained audio is still inside the cutoff", async () => {
+    await DictationDataCreate(
+      createInput({
+        id: "job-keep-audio",
+        status: "done",
+        stage: null,
+        expiresAt: past(),
+        audioPath: "/data/keep.wav",
+        audioRetained: true,
+      }),
+    );
+    await DictationDataCreate(
+      createInput({
+        id: "job-old-audio",
+        status: "done",
+        stage: null,
+        expiresAt: past(),
+        audioPath: "/data/old.wav",
+        audioRetained: true,
+      }),
+    );
+    await DictationDataCreate(createInput({ id: "job-plain", expiresAt: past() }));
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    DbUtilsInitGetDatabase().exec(
+      `UPDATE dictation_jobs SET dateCreated = '${
+        new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000).toISOString()
+      }' WHERE id = 'job-old-audio'`,
+    );
+    await expect(
+      DictationDataDeleteExpired(now.toISOString(), {
+        keepAudioCreatedAfter: cutoff.toISOString(),
+      }),
+    ).resolves.toBe(2);
+    expect(await DictationDataGet("job-keep-audio")).not.toBeNull();
+    expect(await DictationDataGet("job-old-audio")).toBeNull();
+    expect(await DictationDataGet("job-plain")).toBeNull();
+  });
+
+  it("should exclude expired jobs from inbox and badge counts", async () => {
+    await DictationDataCreate(
+      createInput({
+        id: "job-expired-inbox",
+        status: "done",
+        stage: null,
+        expiresAt: past(),
+      }),
+    );
+    await DictationDataCreate(
+      createInput({ id: "job-live-done", status: "done", stage: null }),
+    );
+    const inbox = await DictationDataListInbox("user-1", { limit: 10 });
+    expect(inbox.total).toBe(1);
+    expect(inbox.jobs.map((job) => job.id)).toEqual(["job-live-done"]);
+    const counts = await DictationDataCountUnreadSince(
+      "user-1",
+      new Date(0).toISOString(),
+    );
+    expect(counts).toEqual({ unread: 1, processing: 0 });
   });
 });

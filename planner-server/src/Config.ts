@@ -102,6 +102,7 @@ export const CONFIG_STARTUP_ONLY_FIELDS: string[] = [
   "RATE_LIMIT_DICTATION_MAX",
   "RATE_LIMIT_DICTATION_IMPORT_MAX",
   "RATE_LIMIT_DICTATION_ASK_MAX",
+  "RATE_LIMIT_DICTATION_JOB_MAX",
 ];
 
 const SESSION_MAX_DURATION_DEFAULT = 3600 * 24 * 90;
@@ -192,6 +193,8 @@ export class Config {
   public STT_API_URL: string;
   public STT_API_KEY: string;
   public STT_MODEL: string;
+  /** Timeout of one external STT transcription request */
+  public STT_API_TIMEOUT_MS: number;
   public STT_EMBEDDED_MODEL: string;
   public STT_EMBEDDED_BIN_PATH: string;
   /** 0 = auto (size the whisper.cpp threads from the cgroup CPU allowance) */
@@ -205,6 +208,8 @@ export class Config {
   public DICTATION_MAX_UPLOAD_MB: number;
   /** startup-only */
   public RATE_LIMIT_DICTATION_MAX: number;
+  /** Per-user hourly limit of job polls. startup-only */
+  public RATE_LIMIT_DICTATION_JOB_MAX: number;
   /** Max vocabulary terms injected into the STT initial prompt */
   public DICTATION_HOTWORDS_MAX: number;
   /** Max vocabulary terms stored per user across scopes */
@@ -221,6 +226,8 @@ export class Config {
   public DICTATION_IMPORT_ENABLED: boolean;
   public DICTATION_IMPORT_MAX_MB: number;
   public DICTATION_IMPORT_MAX_DURATION_SECONDS: number;
+  /** Minimum accepted import duration in seconds (0 disables the check) */
+  public DICTATION_IMPORT_MIN_DURATION_SECONDS: number;
   /** Target length of one transcription chunk (silence-aware plan) */
   public DICTATION_IMPORT_SEGMENT_SECONDS: number;
   public DICTATION_INBOX_TTL_HOURS: number;
@@ -287,6 +294,7 @@ export class Config {
     this.STT_API_URL = "";
     this.STT_API_KEY = "";
     this.STT_MODEL = "whisper-large-v3-turbo";
+    this.STT_API_TIMEOUT_MS = 120000;
     this.STT_EMBEDDED_MODEL = "ggml-base";
     this.STT_EMBEDDED_BIN_PATH = "";
     this.STT_EMBEDDED_THREADS = 0;
@@ -297,6 +305,7 @@ export class Config {
     this.DICTATION_MAX_DURATION_SECONDS = 120;
     this.DICTATION_MAX_UPLOAD_MB = 10;
     this.RATE_LIMIT_DICTATION_MAX = 30;
+    this.RATE_LIMIT_DICTATION_JOB_MAX = 3000;
     this.DICTATION_HOTWORDS_MAX = 50;
     this.DICTATION_VOCABULARY_MAX = 200;
     this.DICTATION_CONFIDENCE_THRESHOLD = 0.6;
@@ -306,6 +315,7 @@ export class Config {
     this.DICTATION_IMPORT_ENABLED = true;
     this.DICTATION_IMPORT_MAX_MB = 200;
     this.DICTATION_IMPORT_MAX_DURATION_SECONDS = 7200;
+    this.DICTATION_IMPORT_MIN_DURATION_SECONDS = 30;
     this.DICTATION_IMPORT_SEGMENT_SECONDS = 30;
     this.DICTATION_INBOX_TTL_HOURS = 168;
     this.DICTATION_MEETING_TTL_DAYS = 7;
@@ -398,6 +408,12 @@ export class Config {
     this.STT_API_URL = config.STT_API_URL || "";
     this.STT_API_KEY = config.STT_API_KEY || "";
     this.STT_MODEL = config.STT_MODEL || "whisper-large-v3-turbo";
+    this.STT_API_TIMEOUT_MS = clampInteger(
+      config.STT_API_TIMEOUT_MS,
+      1000,
+      900000,
+      120000,
+    );
     this.STT_EMBEDDED_MODEL = config.STT_EMBEDDED_MODEL || "ggml-base";
     this.STT_EMBEDDED_BIN_PATH = config.STT_EMBEDDED_BIN_PATH || "";
     this.STT_EMBEDDED_THREADS =
@@ -420,6 +436,12 @@ export class Config {
       config.DICTATION_MAX_DURATION_SECONDS || 120;
     this.DICTATION_MAX_UPLOAD_MB = config.DICTATION_MAX_UPLOAD_MB || 10;
     this.RATE_LIMIT_DICTATION_MAX = config.RATE_LIMIT_DICTATION_MAX || 30;
+    this.RATE_LIMIT_DICTATION_JOB_MAX = clampInteger(
+      config.RATE_LIMIT_DICTATION_JOB_MAX,
+      1,
+      100000,
+      3000,
+    );
     this.DICTATION_HOTWORDS_MAX = clampInteger(
       config.DICTATION_HOTWORDS_MAX,
       1,
@@ -464,6 +486,12 @@ export class Config {
       60,
       43200,
       7200,
+    );
+    this.DICTATION_IMPORT_MIN_DURATION_SECONDS = clampInteger(
+      config.DICTATION_IMPORT_MIN_DURATION_SECONDS ?? 30,
+      0,
+      this.DICTATION_IMPORT_MAX_DURATION_SECONDS,
+      30,
     );
     this.DICTATION_IMPORT_SEGMENT_SECONDS = clampInteger(
       config.DICTATION_IMPORT_SEGMENT_SECONDS,
@@ -609,6 +637,14 @@ export class Config {
     if (process.env.STT_API_URL) {
       this.STT_API_URL = process.env.STT_API_URL;
     }
+    if (process.env.STT_API_TIMEOUT_MS) {
+      this.STT_API_TIMEOUT_MS = clampInteger(
+        process.env.STT_API_TIMEOUT_MS,
+        1000,
+        900000,
+        this.STT_API_TIMEOUT_MS,
+      );
+    }
     if (process.env.STT_API_KEY) {
       this.STT_API_KEY = process.env.STT_API_KEY;
     }
@@ -660,6 +696,14 @@ export class Config {
       this.RATE_LIMIT_DICTATION_MAX =
         parseInt(process.env.RATE_LIMIT_DICTATION_MAX) ||
         this.RATE_LIMIT_DICTATION_MAX;
+    }
+    if (process.env.RATE_LIMIT_DICTATION_JOB_MAX) {
+      this.RATE_LIMIT_DICTATION_JOB_MAX = clampInteger(
+        process.env.RATE_LIMIT_DICTATION_JOB_MAX,
+        1,
+        100000,
+        this.RATE_LIMIT_DICTATION_JOB_MAX,
+      );
     }
     if (process.env.DICTATION_HOTWORDS_MAX) {
       this.DICTATION_HOTWORDS_MAX = clampInteger(
@@ -724,6 +768,14 @@ export class Config {
         60,
         43200,
         this.DICTATION_IMPORT_MAX_DURATION_SECONDS,
+      );
+    }
+    if (process.env.DICTATION_IMPORT_MIN_DURATION_SECONDS) {
+      this.DICTATION_IMPORT_MIN_DURATION_SECONDS = clampInteger(
+        process.env.DICTATION_IMPORT_MIN_DURATION_SECONDS,
+        0,
+        this.DICTATION_IMPORT_MAX_DURATION_SECONDS,
+        this.DICTATION_IMPORT_MIN_DURATION_SECONDS,
       );
     }
     if (process.env.DICTATION_IMPORT_SEGMENT_SECONDS) {

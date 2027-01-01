@@ -23,8 +23,10 @@ import {
   SttNoSpeechError,
   SttWhisperCppCleanStalePartFiles,
   SttWhisperCppPrepareModel,
+  SttWhisperCppScheduleBatch,
   SttWhisperCppTranscribe,
 } from "./SttWhisperCpp";
+import { DictationTelemetryInit } from "./DictationTelemetry";
 import { Config } from "../Config";
 
 function deferred<T = unknown>() {
@@ -619,6 +621,107 @@ it("should run interactive transcriptions before queued batch work", async () =>
     // The interactive job jumped ahead of the queued batch job
     expect(third.text).toBe("run2");
     expect(second.text).toBe("run3");
+  });
+
+  it("runs a batch-scheduled task after active interactive work and before the next batch transcription", async () => {
+    const gate = deferred();
+    const order: string[] = [];
+    let whisperSpawnCount = 0;
+    mockSpawn.mockImplementation((command: string) => {
+      const child = fakeChild();
+      if (command === "ffmpeg") {
+        setImmediate(() => child.emit("close", 0));
+      } else {
+        whisperSpawnCount++;
+        const run = whisperSpawnCount;
+        setImmediate(() => {
+          child.stdout.emit("data", `run${run}\n`);
+          if (run === 1) {
+            gate.promise.then(() => child.emit("close", 0));
+          } else {
+            order.push(`whisper${run}`);
+            child.emit("close", 0);
+          }
+        });
+      }
+      return child;
+    });
+
+    const live = SttWhisperCppTranscribe(
+      config,
+      "/tmp/stt-test/dictation/i2.audio",
+      "audio/webm",
+      "en",
+      { priority: "interactive" },
+    );
+    await waitFor(() => whisperSpawnCount === 1);
+    let taskStarted = false;
+    const scheduled = SttWhisperCppScheduleBatch(async () => {
+      taskStarted = true;
+      order.push("batch-task");
+      return "task-done";
+    });
+    const batch = SttWhisperCppTranscribe(
+      config,
+      "/tmp/stt-test/dictation/m3.audio",
+      "audio/webm",
+      "en",
+      { priority: "batch" },
+    );
+    await flush();
+    expect(taskStarted).toBe(false);
+    expect(order).toEqual([]);
+    expect(mockSpawn).toHaveBeenCalledTimes(2);
+
+    gate.resolve(undefined);
+    const [liveResult, taskResult, batchResult] = await Promise.all([
+      live,
+      scheduled,
+      batch,
+    ]);
+    expect(liveResult.text).toBe("run1");
+    expect(taskResult).toBe("task-done");
+    expect(batchResult.text).toBe("run2");
+    expect(order).toEqual(["batch-task", "whisper2"]);
+  });
+
+  it("links the embedded spans to the supplied parent span", async () => {
+    const created: { name: string; parent: unknown }[] = [];
+    const tracer = {
+      startSpan: jest.fn((name: string, parent?: unknown) => {
+        created.push({ name, parent });
+        return {
+          setAttribute: jest.fn(),
+          setStatus: jest.fn(),
+          recordException: jest.fn(),
+          end: jest.fn(),
+        };
+      }),
+    };
+    const meter = {
+      createCounter: jest.fn(() => ({ add: jest.fn() })),
+      createHistogram: jest.fn(() => ({ record: jest.fn() })),
+    };
+    DictationTelemetryInit(tracer as never, meter as never);
+    const parentSpan = { id: "job-root" } as never;
+
+    await SttWhisperCppTranscribe(
+      config,
+      "/tmp/stt-test/dictation/p1.audio",
+      "audio/webm",
+      "en",
+      { parentSpan },
+    );
+
+    for (const name of [
+      "dictation.model_prepare",
+      "dictation.decode",
+      "dictation.stt",
+    ]) {
+      const call = created.find((entry) => entry.name === name);
+      expect(call).toBeDefined();
+      expect(call!.parent).toBe(parentSpan);
+    }
   });
 });
 

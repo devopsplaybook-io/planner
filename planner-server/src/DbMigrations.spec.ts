@@ -201,6 +201,19 @@ describe("RunMigrations (fresh database)", () => {
     expect(applied.filter((f: string) => f === "init-0029.sql")).toHaveLength(1);
     expect(applied).toContain("init-0031.sql");
     expect(applied.filter((f: string) => f === "init-0031.sql")).toHaveLength(1);
+    expect(applied).toContain("init-0034.sql");
+    expect(applied.filter((f: string) => f === "init-0034.sql")).toHaveLength(1);
+  });
+
+  it("should add the partial unique processing meeting index of init-0034", async () => {
+    const index = await DbUtilsQuerySQL(
+      "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_dictation_jobs_user_processing_meeting'",
+    );
+    expect(index).toHaveLength(1);
+    expect(index[0].sql).toContain("UNIQUE INDEX");
+    expect(index[0].sql).toContain("jobKind");
+    expect(index[0].sql).toContain("meeting");
+    expect(index[0].sql).toContain("processing");
   });
 
   it("should add the auth finder indexes of init-0031", async () => {

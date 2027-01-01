@@ -16,13 +16,15 @@ import {
   UndoDictationActions,
 } from "./DictationActionApply";
 import {
-  DictationActionDataInsert,
+  DictationActionDataFinalize,
   DictationActionDataListByRequest,
   DictationActionDataMarkUndone,
+  DictationActionDataReserve,
 } from "./DictationActionData";
 
 jest.mock("./DictationActionData", () => ({
-  DictationActionDataInsert: jest.fn(async () => undefined),
+  DictationActionDataReserve: jest.fn(async () => true),
+  DictationActionDataFinalize: jest.fn(async () => undefined),
   DictationActionDataListByRequest: jest.fn(async () => []),
   DictationActionDataListForJob: jest.fn(async () => []),
   DictationActionDataMarkUndone: jest.fn(async () => undefined),
@@ -112,7 +114,8 @@ const mockTasksAdd = TasksDataAdd as jest.Mock;
 const mockTasksGet = TasksDataGet as jest.Mock;
 const mockTasksDelete = TasksDataDelete as jest.Mock;
 const mockNotesAdd = NotesDataAdd as jest.Mock;
-const mockInsert = DictationActionDataInsert as jest.Mock;
+const mockReserve = DictationActionDataReserve as jest.Mock;
+const mockFinalize = DictationActionDataFinalize as jest.Mock;
 const mockListByRequest = DictationActionDataListByRequest as jest.Mock;
 const mockMarkUndone = DictationActionDataMarkUndone as jest.Mock;
 const mockResolveTaskStatus = resolveTaskStatus as jest.Mock;
@@ -227,6 +230,8 @@ describe("ApplyDictationActions", () => {
       labels: [],
     });
     mockListByRequest.mockResolvedValue([]);
+    mockReserve.mockResolvedValue(true);
+    mockFinalize.mockResolvedValue(undefined);
   });
 
   it("should replay the stored outcome for an identical requestId", async () => {
@@ -250,7 +255,8 @@ describe("ApplyDictationActions", () => {
       { index: 0, type: "create_task", status: "applied", targetId: "task-1" },
     ]);
     expect(mockTasksAdd).not.toHaveBeenCalled();
-    expect(mockInsert).not.toHaveBeenCalled();
+    expect(mockReserve).not.toHaveBeenCalled();
+    expect(mockFinalize).not.toHaveBeenCalled();
   });
 
   it("should apply selected actions and report a failure without rollback", async () => {
@@ -280,12 +286,17 @@ describe("ApplyDictationActions", () => {
       },
     ]);
     expect(mockNotesAdd).toHaveBeenCalledTimes(1);
-    expect(mockInsert).toHaveBeenCalledTimes(2);
-    expect(mockInsert).toHaveBeenNthCalledWith(
+    expect(mockReserve).toHaveBeenCalledTimes(2);
+    expect(mockFinalize).toHaveBeenCalledTimes(2);
+    expect(mockFinalize).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ actionIndex: 0, status: "failed" }),
+      expect.objectContaining({
+        actionIndex: 0,
+        status: "failed",
+        error: "boom",
+      }),
     );
-    expect(mockInsert).toHaveBeenNthCalledWith(
+    expect(mockFinalize).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ actionIndex: 1, status: "applied" }),
     );
@@ -350,9 +361,126 @@ describe("ApplyDictationActions", () => {
       [{ index: 0, targetId: "task-9" }],
     );
     // The merged target is re-resolved: the preview mock yields task-1
-    expect(mockInsert).toHaveBeenCalledWith(
+    expect(mockFinalize).toHaveBeenCalledWith(
       expect.objectContaining({ actionIndex: 0, status: "applied" }),
     );
+  });
+});
+
+describe("ApplyDictationActions concurrency", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (ProjectsDataGet as jest.Mock).mockImplementation(async (id: string) => ({
+      id,
+      statuses: ["To Do", "Done"],
+    }));
+    (isProjectVisible as jest.Mock).mockReturnValue(true);
+    (isProjectItemVisible as jest.Mock).mockResolvedValue(true);
+    (projectMutationError as jest.Mock).mockResolvedValue(null);
+    mockResolveTaskStatus.mockImplementation(
+      (_project, status) => status || "To Do",
+    );
+    mockTasksGet.mockResolvedValue({
+      id: "task-1",
+      projectId: "proj-1",
+      description: "",
+      checklist: [],
+      assignees: [],
+      labels: [],
+    });
+  });
+
+  function useMemoryStore() {
+    const rows: Array<Record<string, unknown>> = [];
+    mockListByRequest.mockImplementation(async () =>
+      rows.map((row) => ({ ...row })),
+    );
+    mockReserve.mockImplementation(async (input: Record<string, unknown>) => {
+      const exists = rows.some(
+        (row) =>
+          row.jobId === input.jobId &&
+          row.requestId === input.requestId &&
+          row.actionIndex === input.actionIndex,
+      );
+      if (exists) {
+        return false;
+      }
+      rows.push({
+        ...input,
+        status: "pending",
+        targetId: null,
+        targetType: null,
+        error: null,
+        beforeJson: null,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return true;
+    });
+    mockFinalize.mockImplementation(async (input: Record<string, unknown>) => {
+      const row = rows.find(
+        (candidate) =>
+          candidate.jobId === input.jobId &&
+          candidate.requestId === input.requestId &&
+          candidate.actionIndex === input.actionIndex,
+      );
+      if (!row || row.status !== "pending") {
+        return;
+      }
+      row.status = input.status;
+      row.targetId = input.targetId ?? null;
+      row.targetType = input.targetType ?? null;
+      row.error = input.error ?? null;
+    });
+    return rows;
+  }
+
+  it("applies an action once when two identical requests race", async () => {
+    useMemoryStore();
+    mockTasksAdd.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const record = makeRecord([{ type: "create_task", title: "Race" }]);
+    const [first, second] = await Promise.all([
+      ApplyDictationActions(userSession, record, "req-race", [{ index: 0 }]),
+      ApplyDictationActions(userSession, record, "req-race", [{ index: 0 }]),
+    ]);
+    expect(mockTasksAdd).toHaveBeenCalledTimes(1);
+    expect(first.results).toHaveLength(1);
+    expect(second.results).toHaveLength(1);
+    for (const outcome of [first, second]) {
+      expect(outcome.results[0].status).not.toBe("failed");
+      expect(["applied", "skipped"]).toContain(outcome.results[0].status);
+    }
+    expect(
+      [first, second].some(
+        (outcome) => outcome.results[0].status === "applied",
+      ),
+    ).toBe(true);
+  });
+
+  it("does not re-execute an applied action after a transient finalize failure", async () => {
+    const rows = useMemoryStore();
+    mockFinalize.mockRejectedValueOnce(new Error("db busy"));
+    const record = makeRecord([{ type: "create_task", title: "Retry" }]);
+    const first = await ApplyDictationActions(
+      userSession,
+      record,
+      "req-finalize",
+      [{ index: 0 }],
+    );
+    expect(first.results[0].status).toBe("skipped");
+    expect(mockTasksAdd).toHaveBeenCalledTimes(1);
+    expect(rows[0].status).toBe("pending");
+    const retry = await ApplyDictationActions(
+      userSession,
+      record,
+      "req-finalize",
+      [{ index: 0 }],
+    );
+    expect(retry.alreadyApplied).toBe(true);
+    expect(retry.results[0].status).toBe("skipped");
+    expect(retry.results[0].error).toBe("This action is already being applied");
+    expect(mockTasksAdd).toHaveBeenCalledTimes(1);
   });
 });
 

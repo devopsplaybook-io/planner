@@ -11,9 +11,10 @@ import {
   DictationDataCountUnreadSince,
   DictationDataDelete,
   DictationDataGetForUser,
+  DictationDataClaimConverted,
   DictationDataListInbox,
-  DictationDataMarkConverted,
   DictationDataSetArchived,
+  DictationDataSetConvertedTarget,
   DictationJobRecord,
 } from "./DictationData";
 import { ProjectsDataGet } from "../projects/ProjectsData";
@@ -49,7 +50,12 @@ jest.mock("./DictationData", () => ({
   })),
   DictationDataSetArchived: jest.fn(async () => 1),
   DictationDataDelete: jest.fn(async () => 1),
-  DictationDataMarkConverted: jest.fn(async () => undefined),
+  DictationDataClaimConverted: jest.fn(async () => 1),
+  DictationDataSetConvertedTarget: jest.fn(async () => 1),
+}));
+
+jest.mock("../utils/DbUtils", () => ({
+  DbUtilsTransaction: jest.fn(async (fn: () => Promise<unknown>) => fn()),
 }));
 
 jest.mock("./DictationTelemetry", () => ({
@@ -195,6 +201,8 @@ describe("DictationInboxRoutes", () => {
     jest.clearAllMocks();
     (AuthGetUserSession as jest.Mock).mockResolvedValue(userSession);
     (DictationDataGetForUser as jest.Mock).mockResolvedValue(record());
+    (DictationDataClaimConverted as jest.Mock).mockResolvedValue(1);
+    (DictationDataSetConvertedTarget as jest.Mock).mockResolvedValue(1);
     (ProjectsDataGet as jest.Mock).mockResolvedValue(project);
     (isProjectVisible as jest.Mock).mockReturnValue(true);
     (hasProjectPermission as jest.Mock).mockReturnValue(true);
@@ -319,9 +327,14 @@ describe("DictationInboxRoutes", () => {
       status: "Todo",
     });
     expect(recordTaskUpdate).toHaveBeenCalled();
-    expect(DictationDataMarkConverted).toHaveBeenCalledWith(
+    expect(DictationDataClaimConverted).toHaveBeenCalledWith(
       "job-1",
+      "user-1",
       "task",
+    );
+    expect(DictationDataSetConvertedTarget).toHaveBeenCalledWith(
+      "job-1",
+      "user-1",
       task.id,
     );
   });
@@ -426,5 +439,109 @@ describe("DictationInboxRoutes", () => {
       payload: { target: "spaceship" },
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it("answers 409 when a concurrent claim already converted the job", async () => {
+    (DictationDataClaimConverted as jest.Mock).mockResolvedValueOnce(0);
+    const res = await app.inject({
+      method: "POST",
+      url: "/job-1/convert",
+      payload: { target: "task", projectId: "project-1" },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({
+      error: "This dictation was already converted",
+    });
+    expect(TasksDataAdd).not.toHaveBeenCalled();
+    expect(DictationDataSetConvertedTarget).not.toHaveBeenCalled();
+  });
+
+  it("uses the first configured project status when Todo is not first", async () => {
+    (ProjectsDataGet as jest.Mock).mockResolvedValueOnce({
+      ...project,
+      statuses: ["Doing", "Done"],
+    });
+    const res = await app.inject({
+      method: "POST",
+      url: "/job-1/convert",
+      payload: { target: "task", projectId: "project-1" },
+    });
+    expect(res.statusCode).toBe(201);
+    const task = (TasksDataAdd as jest.Mock).mock.calls[0][0];
+    expect(task.status).toBe("Doing");
+  });
+
+  it("accepts narrow list records and preserves the inbox response shape", async () => {
+    const listRecord = {
+      id: "job-list",
+      userId: "user-1",
+      source: "dictation",
+      jobKind: "short",
+      clientId: null,
+      taskId: null,
+      attachmentId: null,
+      commentId: null,
+      projectId: null,
+      status: "done",
+      stage: null,
+      language: "en",
+      targetLanguage: null,
+      engine: "external",
+      model: "whisper",
+      actionsAvailable: false,
+      error: null,
+      audioDurationMs: 1000,
+      queueMs: null,
+      sttMs: null,
+      polishMs: null,
+      actionsMs: null,
+      totalMs: null,
+      revision: 1,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      archivedAt: null,
+      segmentsDone: 0,
+      segmentsTotal: 0,
+      audioRetained: false,
+      convertedAt: null,
+      convertedType: null,
+      convertedTargetId: null,
+      dateCreated: new Date().toISOString(),
+      dateUpdated: new Date().toISOString(),
+      preview: "# Hello **world**",
+      hasRaw: true,
+      hasPolishedText: false,
+    };
+    (DictationDataListInbox as jest.Mock).mockResolvedValueOnce({
+      jobs: [listRecord],
+      total: 1,
+    });
+    const res = await app.inject({ method: "GET", url: "/" });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.items[0]).toMatchObject({
+      id: "job-list",
+      preview: "Hello world",
+      progress: { segmentsDone: 0, segmentsTotal: 0, percent: 0 },
+      error: null,
+    });
+    expect(Object.keys(body.items[0]).sort()).toEqual(
+      [
+        "id",
+        "source",
+        "jobKind",
+        "status",
+        "stage",
+        "preview",
+        "language",
+        "audioDurationMs",
+        "createdAt",
+        "updatedAt",
+        "archivedAt",
+        "convertedType",
+        "convertedTargetId",
+        "progress",
+        "error",
+      ].sort(),
+    );
   });
 });

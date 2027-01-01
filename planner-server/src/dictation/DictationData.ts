@@ -68,6 +68,57 @@ export interface DictationJobRecord {
   dateUpdated: string;
 }
 
+export interface DictationJobListRecord {
+  id: string;
+  userId: string;
+  source: DictationJobSource;
+  jobKind: DictationJobKind;
+  clientId: string | null;
+  taskId: string | null;
+  attachmentId: string | null;
+  commentId: string | null;
+  projectId: string | null;
+  status: DictationJobStatus;
+  stage: string | null;
+  language: string | null;
+  targetLanguage: string | null;
+  engine: string;
+  model: string | null;
+  actionsAvailable: boolean;
+  error: string | null;
+  audioDurationMs: number | null;
+  queueMs: number | null;
+  sttMs: number | null;
+  polishMs: number | null;
+  actionsMs: number | null;
+  totalMs: number | null;
+  revision: number;
+  expiresAt: string;
+  archivedAt: string | null;
+  segmentsDone: number;
+  segmentsTotal: number;
+  audioRetained: boolean;
+  convertedAt: string | null;
+  convertedType: string | null;
+  convertedTargetId: string | null;
+  dateCreated: string;
+  dateUpdated: string;
+  preview: string;
+  hasRaw: boolean;
+  hasPolishedText: boolean;
+}
+
+/** Retention metadata only: no transcript or payload columns are loaded. */
+export interface DictationKeptAudioRecord {
+  id: string;
+  userId: string;
+  audioPath: string | null;
+  audioRetained: boolean;
+  status: DictationJobStatus;
+  expiresAt: string;
+  dateCreated: string;
+}
+
 export interface DictationJobCreateInput {
   id: string;
   userId: string;
@@ -284,6 +335,64 @@ function mapRow(row: Record<string, unknown>): DictationJobRecord {
   };
 }
 
+/**
+ * Narrow projection for list endpoints: metadata plus a bounded preview of
+ * the best available text. Heavy transcript/action/segment payloads are only
+ * loaded by the detail queries (`DictationDataGet*`).
+ */
+const LIST_COLUMNS = `"id", "userId", "source", "jobKind", "clientId", "taskId",
+  "attachmentId", "commentId", "projectId", "status", "stage", "language",
+  "targetLanguage", "engine", "model", "actionsAvailable", "error",
+  "audioDurationMs", "queueMs", "sttMs", "polishMs", "actionsMs", "totalMs",
+  "revision", "expiresAt", "archivedAt", "segmentsDone", "segmentsTotal",
+  "audioRetained", "convertedAt", "convertedType", "convertedTargetId",
+  "dateCreated", "dateUpdated",
+  SUBSTR(COALESCE(NULLIF("polishedText", ''), "rawTranscript", ''), 1, 240) AS "preview",
+  CASE WHEN "rawTranscript" IS NOT NULL AND "rawTranscript" <> '' THEN 1 ELSE 0 END AS "hasRaw",
+  CASE WHEN "polishedText" IS NOT NULL THEN 1 ELSE 0 END AS "hasPolishedText"`;
+
+function mapListRow(row: Record<string, unknown>): DictationJobListRecord {
+  return {
+    id: String(row.id),
+    userId: String(row.userId),
+    source: String(row.source) as DictationJobSource,
+    jobKind: (String(row.jobKind || "short") as DictationJobKind) || "short",
+    clientId: (row.clientId as string) ?? null,
+    taskId: (row.taskId as string) ?? null,
+    attachmentId: (row.attachmentId as string) ?? null,
+    commentId: (row.commentId as string) ?? null,
+    projectId: (row.projectId as string) ?? null,
+    status: String(row.status) as DictationJobStatus,
+    stage: (row.stage as string) ?? null,
+    language: (row.language as string) ?? null,
+    targetLanguage: (row.targetLanguage as string) ?? null,
+    engine: String(row.engine),
+    model: (row.model as string) ?? null,
+    actionsAvailable: toBoolean(row.actionsAvailable),
+    error: (row.error as string) ?? null,
+    audioDurationMs: toNumberOrNull(row.audioDurationMs),
+    queueMs: toNumberOrNull(row.queueMs),
+    sttMs: toNumberOrNull(row.sttMs),
+    polishMs: toNumberOrNull(row.polishMs),
+    actionsMs: toNumberOrNull(row.actionsMs),
+    totalMs: toNumberOrNull(row.totalMs),
+    revision: Number(row.revision ?? 0),
+    expiresAt: String(row.expiresAt),
+    archivedAt: (row.archivedAt as string) ?? null,
+    segmentsDone: Number(row.segmentsDone ?? 0),
+    segmentsTotal: Number(row.segmentsTotal ?? 0),
+    audioRetained: toBoolean(row.audioRetained),
+    convertedAt: (row.convertedAt as string) ?? null,
+    convertedType: (row.convertedType as string) ?? null,
+    convertedTargetId: (row.convertedTargetId as string) ?? null,
+    dateCreated: String(row.dateCreated),
+    dateUpdated: String(row.dateUpdated),
+    preview: typeof row.preview === "string" ? row.preview : "",
+    hasRaw: toBoolean(row.hasRaw),
+    hasPolishedText: toBoolean(row.hasPolishedText),
+  };
+}
+
 function booleanForStorage(value: boolean): boolean | number {
   return DbUtilsGetType() === "postgres" ? value : value ? 1 : 0;
 }
@@ -425,7 +534,7 @@ export async function DictationDataListRecent(
   userId: string,
   source?: DictationJobSource,
   limit = 20,
-): Promise<DictationJobRecord[]> {
+): Promise<DictationJobListRecord[]> {
   const bounded = Math.max(1, Math.min(50, Math.floor(limit) || 20));
   const now = new Date().toISOString();
   const params: unknown[] = [userId, now];
@@ -436,12 +545,12 @@ export async function DictationDataListRecent(
   }
   params.push(bounded);
   const rows = await DbUtilsQuerySQL(
-    `SELECT ${SELECT_COLUMNS} FROM dictation_jobs
-     WHERE "userId" = ? AND "expiresAt" >= ? AND "jobKind" <> 'meeting' ${sourceClause}
+    `SELECT ${LIST_COLUMNS} FROM dictation_jobs
+     WHERE "userId" = ? AND "expiresAt" >= ? ${sourceClause}
      ORDER BY "dateCreated" DESC LIMIT ?`,
     params,
   );
-  return rows.map(mapRow);
+  return rows.map(mapListRow);
 }
 
 export interface DictationInboxQuery {
@@ -453,7 +562,7 @@ export interface DictationInboxQuery {
 }
 
 export interface DictationInboxPage {
-  jobs: DictationJobRecord[];
+  jobs: DictationJobListRecord[];
   total: number;
 }
 
@@ -467,8 +576,8 @@ export async function DictationDataListInbox(
 ): Promise<DictationInboxPage> {
   const limit = Math.max(1, Math.min(100, Math.floor(query.limit ?? 20) || 20));
   const offset = Math.max(0, Math.floor(query.offset ?? 0) || 0);
-  const clauses = [`"userId" = ?`];
-  const params: unknown[] = [userId];
+  const clauses = [`"userId" = ?`, `"expiresAt" >= ?`];
+  const params: unknown[] = [userId, new Date().toISOString()];
   if (query.source) {
     clauses.push(`"source" = ?`);
     params.push(query.source);
@@ -488,12 +597,12 @@ export async function DictationDataListInbox(
     params,
   );
   const rows = await DbUtilsQuerySQL(
-    `SELECT ${SELECT_COLUMNS} FROM dictation_jobs WHERE ${where}
+    `SELECT ${LIST_COLUMNS} FROM dictation_jobs WHERE ${where}
      ORDER BY "dateCreated" DESC, "id" DESC LIMIT ? OFFSET ?`,
     [...params, limit, offset],
   );
   return {
-    jobs: rows.map(mapRow),
+    jobs: rows.map(mapListRow),
     total: Number(countRows[0]?.count ?? 0),
   };
 }
@@ -511,8 +620,9 @@ export async function DictationDataCountUnreadSince(
        SUM(CASE WHEN "status" IN ('done', 'error') AND "dateUpdated" > ? THEN 1 ELSE 0 END) AS "unread",
        SUM(CASE WHEN "status" = 'processing' THEN 1 ELSE 0 END) AS "processing"
      FROM dictation_jobs
-     WHERE "userId" = ? AND "source" <> 'voice_comment' AND "archivedAt" IS NULL`,
-    [sinceIso, userId],
+     WHERE "userId" = ? AND "source" <> 'voice_comment' AND "archivedAt" IS NULL
+       AND "expiresAt" >= ?`,
+    [sinceIso, userId, new Date().toISOString()],
   );
   return {
     unread: Number(rows[0]?.unread ?? 0),
@@ -543,17 +653,34 @@ export async function DictationDataDelete(
   );
 }
 
-export async function DictationDataMarkConverted(
+/**
+ * Atomically claims a completed dictation for conversion. Returns the number
+ * of updated rows: 0 means another request already converted it.
+ */
+export async function DictationDataClaimConverted(
   jobId: string,
+  userId: string,
   convertedType: string,
-  convertedTargetId: string,
-): Promise<void> {
+): Promise<number> {
   const now = new Date().toISOString();
-  await DbUtilsExecSQL(
+  return DbUtilsExecSQL(
     `UPDATE dictation_jobs SET "convertedAt" = ?, "convertedType" = ?,
-       "convertedTargetId" = ?, "revision" = "revision" + 1, "dateUpdated" = ?
-     WHERE "id" = ?`,
-    [now, convertedType, convertedTargetId, now, jobId],
+       "convertedTargetId" = NULL, "revision" = "revision" + 1, "dateUpdated" = ?
+     WHERE "id" = ? AND "userId" = ? AND "convertedAt" IS NULL`,
+    [now, convertedType, now, jobId, userId],
+  );
+}
+
+/** Records the created item of a previously claimed conversion. */
+export async function DictationDataSetConvertedTarget(
+  jobId: string,
+  userId: string,
+  convertedTargetId: string,
+): Promise<number> {
+  return DbUtilsExecSQL(
+    `UPDATE dictation_jobs SET "convertedTargetId" = ?
+     WHERE "id" = ? AND "userId" = ?`,
+    [convertedTargetId, jobId, userId],
   );
 }
 
@@ -650,33 +777,43 @@ export async function DictationDataSetAudioState(
  */
 export async function DictationDataListKeptAudio(
   userId?: string,
-): Promise<DictationJobRecord[]> {
-  const params: unknown[] = [];
+): Promise<DictationKeptAudioRecord[]> {
+  const params: unknown[] = [booleanForStorage(true)];
   let userClause = "";
   if (userId) {
     userClause = `AND "userId" = ?`;
     params.push(userId);
   }
   const rows = await DbUtilsQuerySQL(
-    `SELECT ${SELECT_COLUMNS} FROM dictation_jobs
-     WHERE "audioPath" IS NOT NULL ${userClause}
+    `SELECT "id", "userId", "audioPath", "audioRetained", "status",
+       "expiresAt", "dateCreated" FROM dictation_jobs
+     WHERE "audioPath" IS NOT NULL AND "audioRetained" = ?
+       AND "status" NOT IN ('processing', 'queued') ${userClause}
      ORDER BY "dateCreated" ASC`,
     params,
   );
-  return rows.map(mapRow);
-}
-
-/** Every referenced audio path, for orphan file cleanup. */
-export async function DictationDataListAudioPaths(): Promise<string[]> {
-  const rows = await DbUtilsQuerySQL(
-    `SELECT "audioPath" FROM dictation_jobs WHERE "audioPath" IS NOT NULL`,
-  );
-  return rows.map((row) => String(row.audioPath));
+  return rows.map((row) => ({
+    id: String(row.id),
+    userId: String(row.userId),
+    audioPath: (row.audioPath as string) ?? null,
+    audioRetained: toBoolean(row.audioRetained),
+    status: String(row.status) as DictationJobStatus,
+    expiresAt: String(row.expiresAt),
+    dateCreated: String(row.dateCreated),
+  }));
 }
 
 export async function DictationDataDeleteExpired(
   now: string = new Date().toISOString(),
+  opts: { keepAudioCreatedAfter?: string } = {},
 ): Promise<number> {
+  if (opts.keepAudioCreatedAfter) {
+    return DbUtilsExecSQL(
+      `DELETE FROM dictation_jobs WHERE "expiresAt" < ?
+       AND NOT ("audioPath" IS NOT NULL AND "audioRetained" = ? AND "dateCreated" > ?)`,
+      [now, booleanForStorage(true), opts.keepAudioCreatedAfter],
+    );
+  }
   return DbUtilsExecSQL(`DELETE FROM dictation_jobs WHERE "expiresAt" < ?`, [
     now,
   ]);
@@ -727,14 +864,4 @@ export async function DictationDataListResumableMeeting(): Promise<
      ORDER BY "dateCreated" ASC`,
   );
   return rows.map(mapRow);
-}
-
-/** The oldest processing meeting job, used by the single meeting worker. */
-export async function DictationDataGetProcessingMeeting(): Promise<DictationJobRecord | null> {
-  const rows = await DbUtilsQuerySQL(
-    `SELECT ${SELECT_COLUMNS} FROM dictation_jobs
-     WHERE "status" = 'processing' AND "jobKind" = 'meeting'
-     ORDER BY "dateCreated" ASC LIMIT 1`,
-  );
-  return rows.length > 0 ? mapRow(rows[0]) : null;
 }

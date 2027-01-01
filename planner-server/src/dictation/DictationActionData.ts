@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { DbUtilsExecSQL, DbUtilsQuerySQL } from "../utils/DbUtils";
 
-export type DictationAppliedActionStatus = "applied" | "failed";
+export type DictationAppliedActionStatus = "pending" | "applied" | "failed";
 
 /**
  * One row of an applied/attempted action batch. `beforeJson` holds the undo
@@ -23,13 +23,16 @@ export interface DictationAppliedActionRecord {
   dateCreated: string;
 }
 
-export interface DictationAppliedActionInput {
+export interface DictationActionReserveInput {
   jobId: string;
   userId: string;
   requestId: string;
   actionIndex: number;
   type: string;
-  status: DictationAppliedActionStatus;
+}
+
+export interface DictationActionFinalizeInput extends DictationActionReserveInput {
+  status: "applied" | "failed";
   targetId?: string | null;
   targetType?: string | null;
   error?: string | null;
@@ -58,46 +61,68 @@ function mapRow(row: Record<string, unknown>): DictationAppliedActionRecord {
   };
 }
 
-export async function DictationActionDataInsert(
-  input: DictationAppliedActionInput,
-): Promise<DictationAppliedActionRecord> {
-  const record: DictationAppliedActionRecord = {
-    id: uuidv4(),
-    jobId: input.jobId,
-    userId: input.userId,
-    requestId: input.requestId,
-    actionIndex: input.actionIndex,
-    type: input.type,
-    status: input.status,
-    targetId: input.targetId ?? null,
-    targetType: input.targetType ?? null,
-    error: input.error ?? null,
-    beforeJson: input.beforeJson ?? null,
-    undoneAt: null,
-    dateCreated: new Date().toISOString(),
-  };
+/**
+ * Reserves the (jobId, requestId, actionIndex) slot with a pending row before
+ * any side effect runs. Returns true only for the caller that inserted the
+ * row; concurrent duplicates get false and must not apply the action.
+ */
+export async function DictationActionDataReserve(
+  input: DictationActionReserveInput,
+): Promise<boolean> {
+  const changes = await DbUtilsExecSQL(
+    `INSERT INTO dictation_job_actions
+      ("id", "jobId", "userId", "requestId", "actionIndex", "type", "status",
+       "targetId", "targetType", "error", "beforeJson", "undoneAt", "dateCreated")
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, NULL, ?)
+     ON CONFLICT ("jobId", "requestId", "actionIndex") DO NOTHING`,
+    [
+      uuidv4(),
+      input.jobId,
+      input.userId,
+      input.requestId,
+      input.actionIndex,
+      input.type,
+      new Date().toISOString(),
+    ],
+  );
+  return changes > 0;
+}
+
+/**
+ * Writes the final outcome of a reserved action. Only a pending row is
+ * updated, so an already finalized row is never overwritten and a late
+ * duplicate finalize is a no-op.
+ */
+export async function DictationActionDataFinalize(
+  input: DictationActionFinalizeInput,
+): Promise<void> {
   await DbUtilsExecSQL(
     `INSERT INTO dictation_job_actions
       ("id", "jobId", "userId", "requestId", "actionIndex", "type", "status",
        "targetId", "targetType", "error", "beforeJson", "undoneAt", "dateCreated")
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+     ON CONFLICT ("jobId", "requestId", "actionIndex") DO UPDATE SET
+       "status" = excluded."status",
+       "targetId" = excluded."targetId",
+       "targetType" = excluded."targetType",
+       "error" = excluded."error",
+       "beforeJson" = excluded."beforeJson"
+     WHERE dictation_job_actions."status" = 'pending'`,
     [
-      record.id,
-      record.jobId,
-      record.userId,
-      record.requestId,
-      record.actionIndex,
-      record.type,
-      record.status,
-      record.targetId,
-      record.targetType,
-      record.error,
-      record.beforeJson,
-      record.undoneAt,
-      record.dateCreated,
+      uuidv4(),
+      input.jobId,
+      input.userId,
+      input.requestId,
+      input.actionIndex,
+      input.type,
+      input.status,
+      input.targetId ?? null,
+      input.targetType ?? null,
+      input.error ?? null,
+      input.beforeJson ?? null,
+      new Date().toISOString(),
     ],
   );
-  return record;
 }
 
 export async function DictationActionDataListByRequest(
@@ -118,7 +143,7 @@ export async function DictationActionDataListForJob(
 ): Promise<DictationAppliedActionRecord[]> {
   const rows = await DbUtilsQuerySQL(
     `SELECT ${SELECT_COLUMNS} FROM dictation_job_actions
-     WHERE "jobId" = ?
+     WHERE "jobId" = ? AND "status" <> 'pending'
      ORDER BY "dateCreated" ASC, "actionIndex" ASC`,
     [jobId],
   );
