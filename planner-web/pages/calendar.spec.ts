@@ -64,6 +64,52 @@ afterEach(() => {
   pushToast.mockReset();
 });
 
+describe("Calendar task grouping", () => {
+  it("places tasks in their due-date buckets preserving task order", async () => {
+    tasksStore.tasks = [
+      { id: "a", title: "First", status: "Todo", dueDate: "2026-12-10" },
+      { id: "b", title: "Second", status: "Todo", dueDate: "2026-12-10" },
+      { id: "c", title: "Other day", status: "Todo", dueDate: "2026-12-12" },
+      { id: "d", title: "No due date", status: "Todo", dueDate: null },
+    ];
+    const wrapper = await mountCalendar();
+    const dayCells = wrapper.findAll(".calendar-day");
+    const day10 = dayCells.find(
+      (day) => day.find(".day-number").text() === "10" && !day.classes().includes("other-month"),
+    );
+    expect(day10).toBeTruthy();
+    expect(day10!.findAll(".day-task").map((t) => t.text())).toEqual([
+      "First",
+      "Second",
+    ]);
+    const day12 = dayCells.find(
+      (day) => day.find(".day-number").text() === "12" && !day.classes().includes("other-month"),
+    );
+    expect(day12!.findAll(".day-task").map((t) => t.text())).toEqual([
+      "Other day",
+    ]);
+  });
+
+  it("reuses the cached grouping for each day cell instead of filtering per cell", async () => {
+    let dueDateReads = 0;
+    const task = {
+      id: "a",
+      title: "First",
+      status: "Todo",
+      get dueDate() {
+        dueDateReads += 1;
+        return "2026-12-10";
+      },
+    };
+    tasksStore.tasks = [task];
+    const wrapper = await mountCalendar();
+    // Rendering 42 day cells must read the due date once per task, not once
+    // per cell (the map is computed once from the task list)
+    expect(dueDateReads).toBeLessThanOrEqual(2);
+    expect(wrapper.findAll(".day-task")).toHaveLength(1);
+  });
+});
+
 describe("Calendar month navigation", () => {
   it("should render accessible previous and next month controls", async () => {
     const wrapper = await mountCalendar();

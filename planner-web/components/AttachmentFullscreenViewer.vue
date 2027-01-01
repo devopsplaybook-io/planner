@@ -22,7 +22,7 @@
       :alt="attachment.fileName"
       class="fullscreen-image"
       @click.stop
-    />
+    >
     <div v-else-if="viewerKind === 'pdf'" class="fullscreen-pdf" @click.stop>
       <div v-if="pdfError" class="pdf-message">
         <i class="bi bi-file-earmark-pdf" />
@@ -184,8 +184,8 @@ function download() {
 .fullscreen-overlay {
   position: fixed;
   inset: 0;
-  z-index: 9999;
-  background: rgba(0, 0, 0, 0.9);
+  z-index: var(--z-fullscreen);
+  background: var(--color-overlay-strong);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -204,7 +204,7 @@ function download() {
   width: 90vw;
   height: 90vh;
   border: none;
-  background: #fff;
+  background: var(--color-viewer-surface);
   border-radius: var(--radius-sm);
   cursor: default;
   overflow: hidden;
@@ -225,12 +225,12 @@ function download() {
 .pdf-pages :deep(.pdf-page) {
   display: block;
   box-shadow: var(--shadow-md);
-  background: #fff;
+  background: var(--color-viewer-surface);
 }
 
 .pdf-message {
   margin: auto;
-  color: #333;
+  color: var(--color-viewer-text);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -249,9 +249,9 @@ function download() {
   width: 2rem;
   height: 2rem;
   margin: -1rem 0 0 -1rem;
-  border: 3px solid rgba(255, 255, 255, 0.4);
-  border-top-color: #fff;
-  border-radius: 50%;
+  border: 3px solid var(--color-viewer-spinner-track);
+  border-top-color: var(--color-viewer-on-overlay);
+  border-radius: var(--radius-circle);
   animation: pdf-spin 0.8s linear infinite;
 }
 
@@ -265,16 +265,16 @@ function download() {
   position: fixed;
   top: var(--space-md);
   right: var(--space-md);
-  z-index: 10000;
+  z-index: var(--z-fullscreen-controls);
   display: flex;
   gap: var(--space-xs);
 }
 
 .fullscreen-btn {
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
+  background: var(--color-overlay-soft);
+  color: var(--color-viewer-on-overlay);
   border: none;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   width: 2.5em;
   height: 2.5em;
   font-size: var(--text-2xl);
@@ -286,6 +286,6 @@ function download() {
 }
 
 .fullscreen-btn:hover {
-  background: rgba(0, 0, 0, 0.8);
+  background: var(--color-overlay-soft-hover);
 }
 </style>

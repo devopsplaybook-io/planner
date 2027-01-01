@@ -1,6 +1,7 @@
 // @vitest-environment node
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -29,6 +30,25 @@ const CONSUMED_TOKENS = [
   "--space-xl",
 ];
 
+const SOFT_TOKENS = [
+  "--color-success-soft",
+  "--color-success-on-soft",
+  "--color-warning-soft",
+  "--color-warning-on-soft",
+  "--color-danger-soft",
+  "--color-danger-on-soft",
+];
+
+// Variables set at runtime (JS style binding or inline style attribute), so
+// they are intentionally absent from tokens.css.
+const RUNTIME_TOKENS = new Set([
+  "--app-height",
+  "--status-color",
+  "--status-contrast",
+  "--accent-width",
+  "--depth",
+]);
+
 const css = readFileSync(
   fileURLToPath(new URL("../assets/css/tokens.css", import.meta.url)),
   "utf8",
@@ -45,6 +65,49 @@ function declarationCount(source: string, token: string): number {
 }
 
 const root = rootBlock(css);
+const definedTokens = new Set(
+  [...css.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)].map((match) => match[1]),
+);
+
+const SOURCE_EXTENSIONS = [".vue", ".css", ".ts", ".js"];
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".nuxt",
+  ".output",
+  "dist",
+  ".git",
+  "public",
+]);
+const webRoot = fileURLToPath(new URL("..", import.meta.url));
+
+function collectSourceFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (SKIP_DIRS.has(name)) continue;
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      collectSourceFiles(full, out);
+      continue;
+    }
+    if (name.endsWith(".spec.ts")) continue;
+    if (SOURCE_EXTENSIONS.some((ext) => name.endsWith(ext))) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function usedVarTokens(): Map<string, Set<string>> {
+  const used = new Map<string, Set<string>>();
+  for (const file of collectSourceFiles(webRoot)) {
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(/var\((--[a-zA-Z0-9-]+)/g)) {
+      const token = match[1]!;
+      if (!used.has(token)) used.set(token, new Set());
+      used.get(token)!.add(relative(webRoot, file));
+    }
+  }
+  return used;
+}
 
 describe("Planner theme token contract", () => {
   it.each(CONSUMED_TOKENS)("defines %s in :root", (token) => {
@@ -68,7 +131,24 @@ describe("Planner theme token contract", () => {
     expect(declarationCount(css, "--color-danger")).toBeGreaterThanOrEqual(2);
   });
 
+  it.each(SOFT_TOKENS)(
+    "defines %s in :root and both dark blocks",
+    (token) => {
+      expect(root).toMatch(new RegExp(`${token}\\s*:`));
+      expect(declarationCount(css, token)).toBeGreaterThanOrEqual(3);
+    },
+  );
+
   it("does not define --color-on-warning (warnings are --color-text callouts)", () => {
     expect(root).not.toMatch(/--color-on-warning\s*:/);
+  });
+
+  it("defines every var(--token) used anywhere in planner-web source", () => {
+    const missing: string[] = [];
+    for (const [token, files] of usedVarTokens()) {
+      if (definedTokens.has(token) || RUNTIME_TOKENS.has(token)) continue;
+      missing.push(`${token} (${[...files].join(", ")})`);
+    }
+    expect(missing).toEqual([]);
   });
 });

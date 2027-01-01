@@ -17,49 +17,47 @@
       </div>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
 
       <div class="kanban-board">
         <div
-          v-for="status in statuses"
-          :key="status"
+          v-for="column in columns"
+          :key="column.status"
           class="kanban-column"
           :style="{
-            '--status-color': statusesStore.colorFor(status),
+            '--status-color': statusesStore.colorFor(column.status),
             '--status-contrast': readableTextColor(
-              statusesStore.colorFor(status),
+              statusesStore.colorFor(column.status),
             ),
           }"
         >
           <h3 class="column-header">
-            {{ status }}
-            <span v-if="status === 'Done'" class="column-hint">
+            {{ column.status }}
+            <span v-if="column.status === 'Done'" class="column-hint">
               last {{ DONE_WINDOW_DAYS }} days</span
             >
-            <span class="column-count">{{
-              getTasksByStatus(status).length
-            }}</span>
+            <span class="column-count">{{ column.tasks.length }}</span>
           </h3>
           <div
             class="column-tasks"
-            :class="{ 'drag-over': dragOverStatus === status }"
-            @dragover.prevent="onDragOver(status)"
-            @dragenter.prevent="onDragOver(status)"
-            @dragleave="onDragLeave(status)"
-            @drop="onDrop($event, status)"
+            :class="{ 'drag-over': dragOverStatus === column.status }"
+            @dragover.prevent="onDragOver(column.status)"
+            @dragenter.prevent="onDragOver(column.status)"
+            @dragleave="onDragLeave(column.status)"
+            @drop="onDrop($event, column.status)"
           >
             <TaskCard
-              v-for="task in getTasksByStatus(status)"
+              v-for="task in column.tasks"
               :key="task.id"
               :task="task"
               :draggable="true"
               @dragstart="onDragStart($event, task)"
               @click="openTask(task)"
             />
-            <div v-if="!getTasksByStatus(status).length" class="empty-column">
+            <div v-if="!column.tasks.length" class="empty-column">
               No tasks
             </div>
           </div>
@@ -77,8 +75,10 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { readableTextColor } from "../../utils/statusColor";
 import { parseLabelQuery, serializeLabelQuery } from "../../utils/labels";
+import { groupTasksByStatus } from "../../utils/taskGrouping";
 
 const DONE_WINDOW_DAYS = 30;
 
@@ -162,15 +162,17 @@ function fallbackStatuses() {
   return ["To Do", "In Progress", "Done"];
 }
 
-function getTasksByStatus(status) {
-  return tasksStore.tasks
-    .filter((t) => t.status === status)
-    .sort(
-      (a, b) =>
-        new Date(b.dateUpdated || b.dateCreated) -
-        new Date(a.dateUpdated || a.dateCreated),
-    );
-}
+const EMPTY_TASKS = [];
+const tasksByStatus = computed(() => groupTasksByStatus(tasksStore.tasks));
+
+// Merge the ordered status list with the precomputed buckets once per change
+// so the template never filters/sorts the full task list per column
+const columns = computed(() =>
+  statuses.value.map((status) => ({
+    status,
+    tasks: tasksByStatus.value.get(status) ?? EMPTY_TASKS,
+  })),
+);
 
 function onDragStart(event, task) {
   dragTask.value = task;

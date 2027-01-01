@@ -4,6 +4,15 @@
    radii and shadows. Light theme is the default; the dark
    theme is applied through [data-theme] (set by the app) with
    a prefers-color-scheme fallback for pre-hydration rendering.
+
+   Intentional literal allowlist (see utils/themeContract.spec.ts):
+   - the 30-color palette in StatusColorPicker.vue (data colors);
+   - utils/statusColor.ts contrast outputs (#1f2937 / #ffffff);
+   - fixed lightbox tokens (--color-viewer-*) and PDF canvas white;
+   - control/icon dimensions in px, media-query breakpoints;
+   - SVG/data-URL masks (--select-arrow, mask-image #000);
+   - runtime CSS vars (--app-height, --status-color, --status-contrast,
+     --accent-width, --depth).
    ============================================================ */
 
 :root {
@@ -50,6 +59,12 @@
   --color-danger: #c62828;
   --color-danger-hover: #a91f1f;
   --color-error: var(--color-danger); /* #c62828 / #ef5350 */
+  --color-success-soft: #d8f3dc;
+  --color-success-on-soft: #1b4332;
+  --color-warning-soft: #fff3bf;
+  --color-warning-on-soft: #664d03;
+  --color-danger-soft: #ffe3e3;
+  --color-danger-on-soft: #842029;
 
   /* ---------- Colors: contrast (inverse) surfaces ---------- */
   --color-contrast-bg: #1d2832;
@@ -57,6 +72,17 @@
 
   /* ---------- Colors: overlay ---------- */
   --color-overlay: rgba(9, 20, 29, 0.55);
+  --color-overlay-strong: rgba(0, 0, 0, 0.9);
+  --color-overlay-soft: rgba(0, 0, 0, 0.5);
+  --color-overlay-soft-hover: rgba(0, 0, 0, 0.8);
+
+  /* ---------- Colors: fixed lightbox viewer ----------
+     The fullscreen attachment viewer keeps its chrome fixed (not
+     theme-dependent) so PDF pages and images stay readable in both themes. */
+  --color-viewer-surface: #ffffff;
+  --color-viewer-text: #333333;
+  --color-viewer-on-overlay: #ffffff;
+  --color-viewer-spinner-track: rgba(255, 255, 255, 0.4);
 
   /* ---------- Spacing scale ---------- */
   --space-2xs: 0.2em;
@@ -66,6 +92,20 @@
   --space-base: var(--space-md); /* 1em */
   --space-lg: 1.5em;
   --space-xl: 2em;
+  /* Exact px steps for small gaps in dense controls; functional paddings
+     keep repeated control/chip literals in base.css/main.css exact. */
+  --space-2px: 2px;
+  --space-4px: 4px;
+  --space-6px: 6px;
+  --space-8px: 8px;
+  --pad-control: 0.45em 0.9em;
+  --pad-control-sm: 0.2em 0.5em;
+  --pad-input: 0.45em 0.7em;
+  --pad-code: 0.15em 0.35em;
+  --pad-chip: 0.1em 0.5em;
+  --pad-tag: 0.1em 0.4em;
+  --pad-icon-btn: 0.25em 0.5em;
+  --pad-control-xs: 0.35em;
 
   /* ---------- Typography scale ---------- */
   --text-xs: 0.68em;
@@ -98,14 +138,27 @@
   --leading-loose: 1.6;
 
   /* ---------- Border radius ---------- */
+  --radius-xs: 3px;
   --radius-sm: 0.25em;
   --radius-md: 0.4em;
   --radius-lg: 0.6em;
   --radius-full: 999px;
+  --radius-circle: 50%;
 
   /* ---------- Box shadows ---------- */
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.13), 0 2px 4px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.25);
+
+  /* ---------- Z-index scale ---------- */
+  --z-base: 1;
+  --z-popover: 60;
+  --z-dropdown: 100;
+  --z-modal: 1000;
+  --z-modal-nested: 1100;
+  --z-toast: 1200;
+  --z-fullscreen: 9999;
+  --z-fullscreen-controls: 10000;
 
   /* ---------- Transitions ---------- */
   --transition-fast: 150ms ease;
@@ -143,6 +196,12 @@
   --color-warning: #ffb74d;
   --color-danger: #ef5350;
   --color-danger-hover: #ff8a80;
+  --color-success-soft: #1e3a24;
+  --color-success-on-soft: #b7e4bf;
+  --color-warning-soft: #3d2f12;
+  --color-warning-on-soft: #ffe08a;
+  --color-danger-soft: #3d1f22;
+  --color-danger-on-soft: #ffb4ae;
 
   --color-contrast-bg: #e8eef2;
   --color-contrast-on: #12191f;
@@ -181,6 +240,12 @@
     --color-warning: #ffb74d;
     --color-danger: #ef5350;
     --color-danger-hover: #ff8a80;
+    --color-success-soft: #1e3a24;
+    --color-success-on-soft: #b7e4bf;
+    --color-warning-soft: #3d2f12;
+    --color-warning-on-soft: #ffe08a;
+    --color-danger-soft: #3d1f22;
+    --color-danger-on-soft: #ffb4ae;
 
     --color-contrast-bg: #e8eef2;
     --color-contrast-on: #12191f;

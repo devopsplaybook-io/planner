@@ -133,7 +133,7 @@
             <i class="bi bi-hourglass-split" />
             Preparing speech engine (first run)…
           </p>
-          <div class="loading-indicator" aria-hidden="true" />
+          <Loading label="Processing dictation" />
           <p v-if="etaLabel" class="eta-label">{{ etaLabel }}</p>
           <ol class="stages">
             <li
@@ -222,7 +222,7 @@
               <i class="bi bi-arrow-counterclockwise" /> Revert to raw
             </button>
           </p>
-          <p class="stage-timings" v-if="stageSummary">
+          <p v-if="stageSummary" class="stage-timings">
             <i class="bi bi-stopwatch" /> {{ stageSummary }}
           </p>
           <p v-if="showRawFallback" class="review-note">
@@ -348,7 +348,7 @@
                         ? 'Task title'
                         : 'Note title'
                     "
-                  />
+                  >
                 </div>
                 <textarea
                   v-model="action.description"
@@ -460,6 +460,8 @@
 </template>
 
 <script setup>
+import { languageLabel } from "../utils/dictationLanguages";
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { useDictation } from "../composables/useDictation";
 import { formatLocalDate } from "../utils/date";
 
@@ -560,20 +562,6 @@ const language = computed({
   set: (value) => dictationStore.setLanguage(value),
 });
 
-const LANGUAGE_LABELS = {
-  auto: "Automatic detection",
-  en: "English",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  it: "Italian",
-  pt: "Portuguese",
-  nl: "Dutch",
-};
-
-function languageLabel(code) {
-  return LANGUAGE_LABELS[code] || code.toUpperCase();
-}
 
 const formattedElapsed = computed(() => {
   const minutes = String(Math.floor(elapsedSeconds.value / 60)).padStart(2, "0");
@@ -1505,19 +1493,19 @@ onUnmounted(() => {
 }
 
 .mic-button.recording {
-  background: #b02a37;
+  background: var(--color-danger);
   animation: mic-pulse 1.5s infinite ease-in-out;
 }
 
 @keyframes mic-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(176, 42, 55, 0.5);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-danger) 50%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 18px rgba(176, 42, 55, 0);
+    box-shadow: 0 0 0 18px transparent;
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(176, 42, 55, 0);
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
@@ -1659,7 +1647,7 @@ onUnmounted(() => {
 }
 
 .review-note.is-error {
-  color: #842029;
+  color: var(--color-danger);
   opacity: 1;
 }
 

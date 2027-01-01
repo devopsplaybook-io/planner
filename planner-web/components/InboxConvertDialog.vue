@@ -223,11 +223,11 @@ onMounted(load);
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--color-overlay);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1100;
+  z-index: var(--z-modal-nested);
   padding: var(--space-sm);
 }
 
@@ -336,7 +336,7 @@ h2 {
 
 .error {
   margin: 0;
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
   font-size: var(--text-sm);
 }
 
@@ -360,7 +360,7 @@ h2 {
 .btn-primary {
   background: var(--color-primary);
   border: 1px solid var(--color-primary);
-  color: var(--color-on-primary, #fff);
+  color: var(--color-on-primary);
 }
 
 .btn-primary:disabled {

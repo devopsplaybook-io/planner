@@ -113,7 +113,7 @@ const automationLabel = computed(
   padding: 0.1em 0.5em;
   border-radius: var(--radius-full);
   background: var(--color-text-muted);
-  color: #fff;
+  color: var(--color-on-primary);
   white-space: nowrap;
 }
 

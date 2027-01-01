@@ -71,12 +71,12 @@ const displayTitle = computed(() =>
 
 .badge-restricted {
   background: var(--color-danger);
-  color: #fff;
+  color: var(--color-on-primary);
 }
 
 .badge-archived {
   background: var(--color-text-muted);
-  color: var(--color-surface, #fff);
+  color: var(--color-on-primary);
 }
 
 .card-desc {

@@ -18,7 +18,7 @@
       </button>
     </div>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <table v-else>
       <thead>
@@ -98,7 +98,7 @@
               type="text"
               required
               placeholder="Username"
-            />
+            >
           </label>
           <label>
             Password
@@ -107,7 +107,7 @@
               type="password"
               required
               placeholder="Password"
-            />
+            >
           </label>
           <label>
             Role
@@ -183,19 +183,19 @@
             ×
           </button>
         </div>
-        <div v-if="apiKeyLoading" class="loading-indicator" />
+        <Loading v-if="apiKeyLoading" />
         <template v-else>
           <div v-if="userApiKey" class="api-key-admin-display">
             <label>
               Current API key (masked)
-              <input :value="userApiKey.key" type="text" readonly class="api-key-input" />
+              <input :value="userApiKey.key" type="text" readonly class="api-key-input" >
             </label>
             <small class="api-key-date">Created {{ formatDate(userApiKey.dateCreated) }}</small>
             <div v-if="newlyGeneratedKey" class="api-key-new">
               <label>
                 <strong>New API key</strong> — copy it now, it won't be shown again:
                 <div class="api-key-input-row">
-                  <input :value="newlyGeneratedKey" type="text" readonly class="api-key-input" />
+                  <input :value="newlyGeneratedKey" type="text" readonly class="api-key-input" >
                   <button class="btn-copy" @click="copyNewKey">
                     <i class="bi bi-clipboard" /> Copy
                   </button>
@@ -223,7 +223,7 @@
               <label>
                 <strong>New API key</strong> — copy it now, it won't be shown again:
                 <div class="api-key-input-row">
-                  <input :value="newlyGeneratedKey" type="text" readonly class="api-key-input" />
+                  <input :value="newlyGeneratedKey" type="text" readonly class="api-key-input" >
                   <button class="btn-copy" @click="copyNewKey">
                     <i class="bi bi-clipboard" /> Copy
                   </button>
@@ -282,6 +282,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import api from "../utils/api";
 
 const authStore = useAuthStore();

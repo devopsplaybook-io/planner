@@ -75,7 +75,7 @@
         </div>
       </header>
 
-      <section v-if="loading" class="loading-indicator" />
+      <Loading v-if="loading" />
 
       <section v-else-if="notFound" class="task-not-found">
         <p>This task is not available.</p>
@@ -126,7 +126,7 @@
                 required
                 :aria-invalid="editTitleInvalid ? 'true' : undefined"
                 @input="editTitleInvalid = false"
-              />
+              >
               <InlineDictationButton
                 :target="editTitleInput"
                 :project-id="task.projectId"
@@ -135,48 +135,15 @@
             </span>
             <h2 v-else>{{ task.title }}</h2>
           </label>
-          <label>
-            Description
-            <span v-if="editing" class="with-dictation">
-              <textarea
-                ref="editDescriptionInput"
-                v-model="editForm.description"
-                rows="3"
-              />
-              <InlineDictationButton
-                :target="editDescriptionInput"
-                :project-id="task.projectId"
-                aria-label="Dictate task description"
-              />
-            </span>
-            <div
-              v-else
-              id="task-description-body"
-              class="markdown-collapse"
-              :class="{
-                'is-truncated': !descriptionExpanded,
-                'is-overflowing': descriptionOverflowing,
-              }"
-            >
-              <div
-                :ref="setDescriptionContentEl"
-                class="markdown-collapse-content markdown-body"
-                v-html="renderMarkdown(task.description) || 'No description'"
-              />
-            </div>
-          </label>
-          <!-- Outside the <label>: a <button> is a labelable element, so
-               leaving it inside would forward clicks on the description text
-               to the toggle. -->
-          <button
-            v-if="!editing && descriptionOverflowing"
-            class="expand-btn"
-            :aria-expanded="descriptionExpanded"
-            aria-controls="task-description-body"
-            @click="toggleDescription"
-          >
-            {{ descriptionExpanded ? "Show less" : "Show more" }}
-          </button>
+          <DescriptionEditor
+            v-model="editForm.description"
+            :editing="editing"
+            :project-id="task.projectId"
+            dictation
+            dictation-aria-label="Dictate task description"
+            content-id="task-description-body"
+            :content-key="taskId"
+          />
         </section>
 
         <!-- Meta Info -->
@@ -199,7 +166,7 @@
           </div>
           <div class="meta-field">
             <strong>Due date</strong>
-            <input v-if="editing" v-model="editForm.dueDate" type="date" />
+            <input v-if="editing" v-model="editForm.dueDate" type="date" >
             <span
               v-else
               :class="dueUrgency ? `due-${dueUrgency}` : null"
@@ -221,7 +188,7 @@
                 a.userName || a.userId
               }}</span>
             </div>
-            <span v-else class="text-muted">Unassigned</span>
+            <span v-else class="text-muted text-sm">Unassigned</span>
           </div>
           <div
             v-if="editing || (task.labels && task.labels.length)"
@@ -286,7 +253,7 @@
                   type="text"
                   placeholder="Search tasks to add as a dependency..."
                   @input="onDependencySearch"
-                />
+                >
                 <div
                   v-if="dependencyResults.length"
                   class="dependency-results"
@@ -308,14 +275,14 @@
                     <span class="dependency-result-title">
                       {{ result.title }}
                     </span>
-                    <small class="text-muted">{{ result.status }}</small>
+                    <small class="text-muted text-sm">{{ result.status }}</small>
                   </button>
                 </div>
                 <p
                   v-else-if="
                     dependencySearch.trim() && !searchingDependencies
                   "
-                  class="text-muted"
+                  class="text-muted text-sm"
                 >
                   No matching tasks
                 </p>
@@ -338,11 +305,11 @@
                 <span class="dependency-title">
                   {{ dep.title || dep.taskId }}
                 </span>
-                <small class="text-muted">{{ dep.status }}</small>
+                <small class="text-muted text-sm">{{ dep.status }}</small>
               </button>
             </template>
           </div>
-          <p v-else class="text-muted dependencies-empty">
+          <p v-else class="text-muted text-sm dependencies-empty">
             No dependencies
           </p>
         </details>
@@ -384,7 +351,7 @@
                   type="checkbox"
                   :checked="item.done"
                   @change="toggleChecklist(idx)"
-                />
+                >
                 <span :class="{ done: item.done }">{{ item.text }}</span>
               </label>
               <button
@@ -402,7 +369,7 @@
               type="text"
               placeholder="Add checklist item..."
               @keyup.enter="addChecklistItem"
-            />
+            >
             <button :aria-busy="savingChecklist" @click="addChecklistItem">
               Add
             </button>
@@ -410,105 +377,22 @@
         </details>
 
         <!-- Attachments -->
-        <details
-          class="compact-section"
+        <AttachmentList
+          ref="attachmentList"
+          :attachments="task.attachments"
+          :preview-urls="attachmentUrls"
+          :preview-states="attachmentPreviewStates"
+          :deleting-id="deletingAttachmentId"
+          :uploading="uploading"
           :open="isSectionOpen('attachments', hasAttachments)"
+          show-preview-hint
+          :set-row-ref="setAttachmentRowRef"
           @toggle="onSectionToggle('attachments', $event, hasAttachments)"
-        >
-          <summary>
-            Attachments
-            <span v-if="hasAttachments" class="count-badge">
-              {{ task.attachments.length }}
-            </span>
-          </summary>
-          <p v-if="hasAttachments" class="attachment-preview-hint">
-            Previews load on demand, up to {{ PREVIEW_MAX_MB }} MB per file;
-            larger files download instead.
-          </p>
-          <div v-if="hasAttachments" class="attachments">
-            <div
-              v-for="att in task.attachments"
-              :key="att.id"
-              :ref="(el) => setAttachmentRowRef(att.id, el)"
-              class="attachment-item"
-            >
-              <div class="attachment-info">
-                <template v-if="isImageFile(att.fileName) && attachmentUrls[att.id]">
-                  <img
-                    :src="attachmentUrls[att.id]"
-                    :alt="att.fileName"
-                    class="attachment-preview"
-                    @click="
-                      fullscreenAttachment = {
-                        fileName: att.fileName,
-                        url: attachmentUrls[att.id],
-                      }
-                    "
-                  />
-                </template>
-                <audio
-                  v-else-if="isAudioFile(att.fileName) && attachmentUrls[att.id]"
-                  controls
-                  preload="none"
-                  :src="attachmentUrls[att.id]"
-                  class="attachment-audio"
-                />
-                <a
-                  v-if="isPdfFile(att.fileName) && attachmentUrls[att.id]"
-                  href="#"
-                  class="attachment-link"
-                  @click.prevent="
-                    fullscreenAttachment = {
-                      fileName: att.fileName,
-                      url: attachmentUrls[att.id],
-                    }
-                  "
-                >
-                  <i class="bi bi-file-earmark-pdf" /> {{ att.fileName }}
-                </a>
-                <a
-                  v-else
-                  href="#"
-                  rel="noopener"
-                  class="attachment-link"
-                  @click.prevent="downloadAttachment(att)"
-                >
-                  <i class="bi bi-paperclip" /> {{ att.fileName }}
-                </a>
-                <p
-                  v-if="attachmentPreviewStates[att.id] === 'loading'"
-                  class="attachment-preview-status"
-                >
-                  Loading preview…
-                </p>
-                <p
-                  v-else-if="attachmentPreviewStates[att.id] === 'too-large'"
-                  class="attachment-preview-status"
-                >
-                  Preview unavailable (over {{ PREVIEW_MAX_MB }} MB) — download
-                  to open
-                </p>
-                <p
-                  v-else-if="attachmentPreviewStates[att.id] === 'error'"
-                  class="attachment-preview-status"
-                >
-                  Preview unavailable — download to open
-                </p>
-              </div>
-              <button
-                class="secondary small-btn"
-                :aria-busy="deletingAttachmentId === att.id"
-                @click="deleteAttachment(att.id)"
-              >
-                <i class="bi bi-x" />
-              </button>
-            </div>
-          </div>
-          <form class="add-attachment" @submit.prevent="uploadAttachment">
-            <input ref="fileInput" type="file" class="file-input" />
-            <button type="submit" :aria-busy="uploading">Upload</button>
-          </form>
-        </details>
+          @preview="fullscreenAttachment = $event"
+          @download="downloadAttachment"
+          @delete="deleteAttachment"
+          @upload="uploadAttachment"
+        />
 
         <!-- Comments -->
         <details
@@ -522,148 +406,24 @@
               {{ task.comments.length }}
             </span>
           </summary>
-          <button
-            v-if="hiddenCommentsCount > 0"
-            class="expand-btn show-earlier-btn"
-            :aria-expanded="showAllComments"
-            aria-controls="comments-list"
-            @click="showAllComments = true"
-          >
-            Show {{ hiddenCommentsCount }} earlier comments
-          </button>
-          <div id="comments-list" class="comments">
-            <div
-              v-for="comment in visibleComments"
-              :id="`comment-${comment.id}`"
-              :key="comment.id"
-              class="comment"
-              :class="{ 'comment-highlight': highlightedCommentId === comment.id }"
-            >
-              <header>
-                <div class="comment-meta">
-                  <strong>{{ comment.userName || comment.userId }}</strong>
-                  <small :title="formatDate(comment.dateCreated)">{{
-                    formatRelativeTime(comment.dateCreated)
-                  }}</small>
-                  <small
-                    v-if="
-                      comment.dateUpdated &&
-                      comment.dateUpdated !== comment.dateCreated
-                    "
-                    class="comment-edited"
-                    >(edited)</small
-                  >
-                </div>
-                <div class="comment-actions">
-                  <button
-                    v-if="
-                      overflowingComments.has(comment.id) &&
-                      editingCommentId !== comment.id
-                    "
-                    class="comment-action-btn"
-                    :aria-expanded="expandedComments.has(comment.id)"
-                    :aria-controls="`comment-body-${comment.id}`"
-                    :aria-label="
-                      expandedComments.has(comment.id)
-                        ? 'Collapse comment'
-                        : 'Expand comment'
-                    "
-                    @click="toggleCommentExpand(comment.id)"
-                  >
-                    <i
-                      :class="
-                        expandedComments.has(comment.id)
-                          ? 'bi bi-chevron-up'
-                          : 'bi bi-chevron-down'
-                      "
-                    />
-                  </button>
-                  <button
-                    class="comment-action-btn"
-                    aria-label="Copy link to comment"
-                    @click="copyCommentLink(comment.id)"
-                  >
-                    <i class="bi bi-link-45deg" />
-                  </button>
-                  <template v-if="canModifyComment(comment)">
-                    <button
-                      class="comment-action-btn"
-                      aria-label="Edit comment"
-                      @click="startEditComment(comment)"
-                    >
-                      <i class="bi bi-pencil" />
-                    </button>
-                    <button
-                      class="comment-action-btn danger"
-                      aria-label="Delete comment"
-                      :aria-busy="deletingCommentId === comment.id"
-                      @click="handleDeleteComment(comment.id)"
-                    >
-                      <i class="bi bi-trash" />
-                    </button>
-                  </template>
-                </div>
-              </header>
-              <template v-if="editingCommentId === comment.id">
-                <div class="comment-edit-form">
-                  <CommentComposer
-                    v-model="editingCommentText"
-                    :draft-key="editCommentDraftKey(comment.id)"
-                    :busy="savingComment"
-                    placeholder="Edit comment... (Markdown supported)"
-                    @submit="saveEditComment(comment.id)"
-                  />
-                  <div class="comment-edit-actions">
-                    <button class="secondary small-btn" @click="cancelEditComment">Cancel</button>
-                    <button class="small-btn" :aria-busy="savingComment" @click="saveEditComment(comment.id)">Save</button>
-                  </div>
-                </div>
-              </template>
-              <template v-else>
-                <div
-                  :id="`comment-body-${comment.id}`"
-                  class="comment-body markdown-body"
-                  :class="{ 'is-truncated': !expandedComments.has(comment.id) }"
-                >
-                  <div
-                    :ref="(el) => setCommentBodyRef(comment.id, el)"
-                    class="comment-body-content"
-                    v-html="renderMarkdown(comment.text)"
-                  />
-                </div>
-                <button
-                  v-if="overflowingComments.has(comment.id)"
-                  class="expand-btn"
-                  :aria-expanded="expandedComments.has(comment.id)"
-                  :aria-controls="`comment-body-${comment.id}`"
-                  @click="toggleCommentExpand(comment.id)"
-                >
-                  {{ expandedComments.has(comment.id) ? 'Show less' : 'Show more' }}
-                </button>
-              </template>
-            </div>
-          </div>
-          <form class="add-comment" @submit.prevent="addComment">
-            <CommentComposer
-              v-model="newComment"
-              :draft-key="addCommentDraftKey"
-              :busy="submitting"
-              :allow-voice="voiceMessagesAvailable"
-              :task-id="task?.id"
-              @submit="addComment"
-            />
-            <div class="add-comment-actions">
-              <button
-                v-if="newComment.trim()"
-                type="button"
-                class="secondary small-btn"
-                @click="discardAddComment"
-              >
-                Discard
-              </button>
-              <button type="submit" :aria-busy="submitting">Send</button>
-            </div>
-          </form>
+          <CommentThread
+            :comments="task.comments"
+            :draft-scope="`task.${task.id}`"
+            :can-manage-comment="canModifyComment"
+            :truncate="true"
+            :visible-limit="20"
+            :highlight-id="highlightedCommentId"
+            show-link-copy
+            :submitting="submitting"
+            :saving="savingComment"
+            :deleting-id="deletingCommentId"
+            :allow-voice="voiceMessagesAvailable"
+            :task-id="task?.id"
+            @add="addComment"
+            @save-edit="saveEditComment"
+            @delete="handleDeleteComment"
+            @copy-link="copyCommentLink"
+          />
         </details>
       </template>
 
@@ -744,24 +504,18 @@
 </template>
 
 <script setup>
-import { renderMarkdown } from "../composables/useMarkdown";
-import { formatRelativeTime } from "../utils/relativeTime";
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
+import AttachmentList from "./AttachmentList.vue";
+import CommentThread from "./CommentThread.vue";
+import DescriptionEditor from "./DescriptionEditor.vue";
 import { MACHINE_LABEL_PREFIXES } from "../utils/labels";
 import { buildCancelledTitle } from "../utils/title";
 import { validateTaskTitle } from "../utils/taskTitle";
-import {
-  loadCommentDraft,
-  clearCommentDraft,
-} from "../composables/useCommentDraft";
 import api from "../utils/api";
 import {
   downloadAttachment as downloadAttachmentFile,
   fetchAttachmentPreview,
   getAttachmentViewerKind,
-  isAudioFile,
-  isImageFile,
-  isPdfFile,
-  PREVIEW_MAX_BYTES,
 } from "../utils/attachments";
 import { displayName } from "../utils/projectHierarchy";
 import { projectPermissionFor } from "../stores/projects";
@@ -797,7 +551,6 @@ const voiceMessagesAvailable = computed(
 );
 const loading = ref(false);
 const notFound = ref(false);
-const newComment = ref("");
 const submitting = ref(false);
 const showDeleteConfirm = ref(false);
 const deleteDialogEl = useModalDialog(() => showDeleteConfirm.value);
@@ -807,7 +560,6 @@ const cancelDialogEl = useModalDialog(() => showCancelConfirm.value);
 const cancelling = ref(false);
 const uploading = ref(false);
 const deletingAttachmentId = ref("");
-const fileInput = ref(null);
 const newChecklistText = ref("");
 const savingChecklist = ref(false);
 const editing = ref(false);
@@ -818,7 +570,7 @@ const cloning = ref(false);
 const improving = ref(false);
 const advancedMenuEl = ref(null);
 const editTitleInput = ref(null);
-const editDescriptionInput = ref(null);
+const attachmentList = ref(null);
 const editForm = ref({
   title: "",
   description: "",
@@ -836,7 +588,6 @@ const attachmentUrls = ref({});
 // att.id -> preview state for lazily loaded previews ("loading" |
 // "too-large" | "error"); previewable rows without an entry are idle
 const attachmentPreviewStates = ref({});
-const PREVIEW_MAX_MB = PREVIEW_MAX_BYTES / (1024 * 1024);
 // Rows currently rendered; the IntersectionObserver fetches a preview only
 // when its row becomes visible. Undefined in environments without
 // IntersectionObserver (tests), where previews load immediately.
@@ -855,25 +606,8 @@ const attachmentObserver =
       )
     : null;
 const users = ref([]);
-// Long descriptions collapse behind a "Show more/less" disclosure in view
-// mode; Edit mode always shows the full text (the textarea is untouched).
-const {
-  expanded: descriptionExpanded,
-  overflowing: descriptionOverflowing,
-  setContentEl: setDescriptionContentEl,
-  toggle: toggleDescription,
-  reset: resetDescriptionCollapse,
-} = useOverflowCollapse();
-const expandedComments = ref(new Set());
-// Overflow detection: commentBodyEls holds the inner, unclipped content
-// element of each comment; its height is the natural rendered height of
-// the markdown (the outer .comment-body does the 2-line clip).
-const commentBodyEls = new Map();
-const overflowingComments = ref(new Set());
-// Comment edit/delete state
+// Comment delete state
 const deletingCommentId = ref("");
-const editingCommentId = ref("");
-const editingCommentText = ref("");
 const savingComment = ref(false);
 // Comment delete runs through the custom inner-dialog confirm instead of
 // browser confirm(); the pending id is kept until the user confirms
@@ -884,13 +618,6 @@ const deleteCommentDialogEl = useModalDialog(
 const pendingDeleteCommentId = ref("");
 // Inline dismissible error banner replacing browser alert() in this dialog
 const dialogError = ref("");
-// A one-shot measurement races with dialog rendering: the <dialog> opens
-// via showModal in a post-flush watcher, so content may still be
-// display:none and report scrollHeight 0, hiding the expand button until
-// something else re-measures. Observing each comment's content element
-// re-measures whenever its box actually changes: dialog or <details>
-// opening, image loading, text re-wrapping.
-const commentResizeObserver = new ResizeObserver(measureComments);
 
 // Remembered collapse state of the Checklist/Attachments/Comments sections
 const {
@@ -899,24 +626,6 @@ const {
   forceSectionOpen,
   reset: resetForcedSections,
 } = useSectionState("planner.sectionState.taskDialog");
-
-// Long threads show only the latest comments behind a one-way expander
-const COMMENTS_VISIBLE_LIMIT = 20;
-const showAllComments = ref(false);
-const visibleComments = computed(() => {
-  const comments = task.value?.comments || [];
-  if (showAllComments.value || comments.length <= COMMENTS_VISIBLE_LIMIT) {
-    return comments;
-  }
-  return comments.slice(-COMMENTS_VISIBLE_LIMIT);
-});
-const hiddenCommentsCount = computed(() => {
-  const comments = task.value?.comments || [];
-  if (showAllComments.value || comments.length <= COMMENTS_VISIBLE_LIMIT) {
-    return 0;
-  }
-  return comments.length - COMMENTS_VISIBLE_LIMIT;
-});
 
 // Comment deep links (?taskId=…&commentId=…): scroll to and briefly
 // highlight the anchored comment
@@ -1041,17 +750,6 @@ const dueUrgencyTitle = computed(() =>
       : null,
 );
 
-// localStorage draft keys: distinct add/edit namespaces under one prefix
-const addCommentDraftKey = computed(() =>
-  props.taskId ? `planner.commentDraft.task.${props.taskId}` : null,
-);
-
-function editCommentDraftKey(commentId) {
-  return props.taskId
-    ? `planner.commentDraft.task.${props.taskId}.edit.${commentId}`
-    : null;
-}
-
 function setDialogError(e, fallback) {
   dialogError.value = e?.response?.data?.error || fallback;
 }
@@ -1145,15 +843,12 @@ watch(
     // Reset per-task state before anything else: the deep-link override,
     // the thread collapse, the error banner, pending edit/delete state
     resetForcedSections();
-    showAllComments.value = false;
     highlightedCommentId.value = "";
     if (highlightTimer) {
       clearTimeout(highlightTimer);
       highlightTimer = null;
     }
     dialogError.value = "";
-    editingCommentId.value = "";
-    editingCommentText.value = "";
     pendingDeleteCommentId.value = "";
     editing.value = false;
     editTitleInvalid.value = false;
@@ -1171,9 +866,6 @@ watch(
       }
       tasksStore.clearCurrentTask();
       loading.value = true;
-      // Restore the add-comment draft first, under the NEW task's key, so
-      // a task A→B switch can never write task A's text into B's draft
-      newComment.value = loadCommentDraft(addCommentDraftKey.value);
       try {
         await tasksStore.fetchById(newId);
         if (!isCurrentLoad(generation, newId)) return;
@@ -1235,7 +927,7 @@ async function handleCommentDeepLink(
   }
   // Force the Comments section open, overriding both the stored section
   // state and the long-thread collapse
-  showAllComments.value = true;
+  highlightedCommentId.value = commentId;
   forceSectionOpen("comments");
   await nextTick();
   if (!isCurrentLoad(generation, taskId)) return;
@@ -1244,7 +936,6 @@ async function handleCommentDeepLink(
     const el = document.getElementById(`comment-${commentId}`);
     if (!el) return;
     el.scrollIntoView({ block: "center" });
-    highlightedCommentId.value = commentId;
     if (highlightTimer) clearTimeout(highlightTimer);
     highlightTimer = setTimeout(() => {
       highlightedCommentId.value = "";
@@ -1252,27 +943,6 @@ async function handleCommentDeepLink(
     }, 2000);
   });
 }
-
-// Belt-and-braces alongside the ResizeObserver: re-measure after the
-// comments have rendered. The observer remains the source of truth — it
-// re-measures on every real layout change (dialog opening, image loads).
-watch(
-  () => task.value?.comments,
-  async () => {
-    await nextTick();
-    measureComments();
-  },
-);
-
-// Re-collapse the description when switching tasks or leaving Edit mode; the
-// ResizeObserver re-measures overflow once the new content has rendered.
-watch(
-  () => [props.taskId, editing.value],
-  async () => {
-    await nextTick();
-    resetDescriptionCollapse();
-  },
-);
 
 // Prune previews when the attachment list changes (dialog open, upload,
 // delete): drop object URLs and states of gone attachments. Previews are
@@ -1371,42 +1041,8 @@ async function loadAttachmentPreview(att) {
   }
 }
 
-function setCommentBodyRef(commentId, el) {
-  if (el) {
-    commentBodyEls.set(commentId, el);
-    commentResizeObserver.observe(el);
-  } else {
-    const prev = commentBodyEls.get(commentId);
-    if (prev) commentResizeObserver.unobserve(prev);
-    commentBodyEls.delete(commentId);
-  }
-}
-
-// Detect which comments actually overflow the 2-line collapsed height.
-// Measuring the rendered height is more reliable than counting characters:
-// markdown blocks (lists, code fences, headings) render at very different
-// heights for the same text length.
-function measureComments() {
-  const overflowing = new Set();
-  for (const [commentId, el] of commentBodyEls) {
-    const style = getComputedStyle(el);
-    const fontSize = parseFloat(style.fontSize) || 14;
-    // line-height may compute as a unitless number ("1.5"), a px value or
-    // "normal" — normalize it against the font size
-    let lineHeight = parseFloat(style.lineHeight);
-    if (!lineHeight || lineHeight < fontSize) {
-      lineHeight = fontSize * 1.5;
-    }
-    if (el.scrollHeight > lineHeight * 2 + 1) {
-      overflowing.add(commentId);
-    }
-  }
-  overflowingComments.value = overflowing;
-}
-
 onBeforeUnmount(() => {
   stopTaskPolling();
-  commentResizeObserver.disconnect();
   if (highlightTimer) clearTimeout(highlightTimer);
   if (dependencySearchTimer) clearTimeout(dependencySearchTimer);
   if (attachmentObserver) attachmentObserver.disconnect();
@@ -1416,21 +1052,6 @@ onBeforeUnmount(() => {
   }
   attachmentUrls.value = {};
 });
-
-function toggleCommentExpand(commentId) {
-  const newSet = new Set(expandedComments.value);
-  if (newSet.has(commentId)) {
-    newSet.delete(commentId);
-  } else {
-    newSet.add(commentId);
-  }
-  expandedComments.value = newSet;
-}
-
-function formatDate(dateStr) {
-  if (!dateStr) return "";
-  return new Date(dateStr).toLocaleString();
-}
 
 function handleClose() {
   emit("close");
@@ -1553,24 +1174,18 @@ async function onStatusChange(event) {
   }
 }
 
-async function addComment() {
-  if (!newComment.value.trim()) return;
+async function addComment(text, onSuccess) {
+  if (!text.trim()) return;
   dialogError.value = "";
   submitting.value = true;
   try {
-    await tasksStore.addComment(props.taskId, newComment.value);
-    clearCommentDraft(addCommentDraftKey.value);
-    newComment.value = "";
+    await tasksStore.addComment(props.taskId, text);
+    onSuccess?.();
   } catch (e) {
     setDialogError(e, "Failed to add comment");
   } finally {
     submitting.value = false;
   }
-}
-
-function discardAddComment() {
-  clearCommentDraft(addCommentDraftKey.value);
-  newComment.value = "";
 }
 
 function canModifyComment(comment) {
@@ -1599,28 +1214,13 @@ async function deleteComment() {
   }
 }
 
-function startEditComment(comment) {
-  // A stored draft (if any) wins over the comment's current text
-  editingCommentText.value =
-    loadCommentDraft(editCommentDraftKey(comment.id)) || comment.text;
-  editingCommentId.value = comment.id;
-}
-
-function cancelEditComment() {
-  clearCommentDraft(editCommentDraftKey(editingCommentId.value));
-  editingCommentId.value = "";
-  editingCommentText.value = "";
-}
-
-async function saveEditComment(commentId) {
-  if (!editingCommentText.value.trim()) return;
+async function saveEditComment(commentId, text, onSuccess) {
+  if (!text.trim()) return;
   dialogError.value = "";
   savingComment.value = true;
   try {
-    await tasksStore.updateComment(props.taskId, commentId, editingCommentText.value);
-    clearCommentDraft(editCommentDraftKey(commentId));
-    editingCommentId.value = "";
-    editingCommentText.value = "";
+    await tasksStore.updateComment(props.taskId, commentId, text);
+    onSuccess?.();
   } catch (e) {
     setDialogError(e, "Failed to update comment");
   } finally {
@@ -1782,14 +1382,13 @@ async function deleteTask() {
   }
 }
 
-async function uploadAttachment() {
-  const input = fileInput.value;
-  if (!input || !input.files || !input.files[0]) return;
+async function uploadAttachment(file) {
+  if (!file) return;
   dialogError.value = "";
   uploading.value = true;
   try {
-    await tasksStore.uploadAttachment(props.taskId, input.files[0]);
-    input.value = "";
+    await tasksStore.uploadAttachment(props.taskId, file);
+    attachmentList.value?.resetUploadInput();
   } catch (e) {
     setDialogError(e, "Failed to upload file");
   } finally {
@@ -1825,7 +1424,7 @@ async function downloadAttachment(att) {
 <style scoped>
 .task-not-found {
   text-align: center;
-  color: var(--pico-muted-color);
+  color: var(--color-text-muted);
   padding: var(--space-md) 0;
 }
 
@@ -1879,13 +1478,6 @@ async function downloadAttachment(att) {
   min-height: 60px;
 }
 
-.with-dictation {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
 
 .meta-section {
   display: grid;
@@ -2022,13 +1614,6 @@ section h4 {
 }
 
 .add-checklist-item,
-.add-attachment {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-sm);
-  align-items: center;
-}
-
 /* Dependencies: one row per dependency, then the typeahead picker in edit
    mode. Grid rows keep long titles from pushing the remove button out. */
 .dependencies {
@@ -2122,346 +1707,19 @@ section h4 {
   overflow-wrap: break-word;
 }
 
-/* The comment form stacks: composer (tabs + textarea) with the action row
-   below it, GitHub-style */
-.add-comment {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-xs);
-}
-
-.add-comment-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.comments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-}
-
-/* Comment items are plain divs on purpose: bare <article> is the design
-   language's Card component and its "article > header" bleeds outside the
-   card with negative margins, overlapping the section summary (base.css). */
-.comment {
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-/* Deep-link highlight: brief fade from the accent back to the surface */
-.comment-highlight {
-  animation: comment-highlight-fade 2s ease-out;
-}
-
-@keyframes comment-highlight-fade {
-  0%,
-  40% {
-    background: var(--color-primary-soft);
-  }
-  100% {
-    background: var(--color-surface);
-  }
-}
-
-.show-earlier-btn {
-  margin: var(--space-xs) 0 0;
-}
-
-.comment-body,
-.comment-edit-form {
-  margin-left: var(--space-sm);
-  border-left: 3px solid var(--color-border);
-  padding-left: var(--space-sm);
-}
-
-.comment header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment header strong {
-  font-size: var(--text-md);
-}
-
-.comment-meta {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2xs);
-  min-width: 0;
-}
-
-.comment-edited {
-  color: var(--color-text-muted);
-  font-style: italic;
-}
-
-.comment-actions {
-  display: flex;
-  gap: var(--space-2xs);
-  margin-left: auto;
-}
-
-.comment-action-btn {
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  padding: 0 var(--space-2xs);
-  cursor: pointer;
-  line-height: 1;
-  opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
-}
-
-.comment:hover .comment-action-btn,
-.comment:focus-within .comment-action-btn {
-  opacity: 1;
-}
-
-/* Touch devices have no hover: keep the comment and checklist actions
-   always visible */
 @media (hover: none) {
-  .comment-action-btn,
   .checklist-item-delete {
     opacity: 1;
   }
 }
 
-.comment-action-btn:hover {
-  color: var(--color-primary-text);
-}
-
-.comment-action-btn.danger:hover {
-  color: var(--color-danger);
-}
-
-.comment-edit-form {
-  margin-top: var(--space-xs);
-}
-
-.comment-edit-form textarea {
-  width: 100%;
-  min-height: 60px;
-  margin-bottom: var(--space-xs);
-}
-
-.comment-edit-actions {
-  display: flex;
-  gap: var(--space-xs);
-  justify-content: flex-end;
-}
-
-/* Flatten heading sizes inside comment markdown so titles don't dominate */
-.comment-body.markdown-body h1,
-.comment-body.markdown-body h2,
-.comment-body.markdown-body h3,
-.comment-body.markdown-body h4,
-.comment-body.markdown-body h5,
-.comment-body.markdown-body h6 {
-  margin-top: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment-body.markdown-body h1 {
-  font-size: 1.15em;
-}
-.comment-body.markdown-body h2 {
-  font-size: 1.08em;
-}
-.comment-body.markdown-body h3 {
-  font-size: 1.02em;
-}
-.comment-body.markdown-body h4 {
-  font-size: 1em;
-}
-
-.comment-body {
-  /* flow-root keeps child margins from collapsing out of the container,
-     which previously bled into the comment header and expand button */
-  display: flow-root;
-  font-size: var(--text-md);
-  line-height: 1.5;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
-/* Deterministic 2-line clip: exactly 2 lines at line-height 1.5.
-   -webkit-line-clamp is unreliable when the element contains block
-   children (lists, pre, headings) — it mis-measures and lets content
-   overlap neighboring elements. */
-.comment-body.is-truncated {
-  max-height: 3em;
-  overflow: hidden;
-}
-
-/* The measured content lives one level deeper than .markdown-body's
-   direct-child rules, so re-apply the tight first/last spacing here.
-   line-height and flow-root are pinned on the content element itself so
-   the expand-button threshold always matches the visible 2-line clip. */
-.comment-body-content {
-  display: flow-root;
-  line-height: 1.5;
-}
-
-.comment-body-content > :first-child {
-  margin-top: 0;
-}
-
-.comment-body-content > :last-child {
-  margin-bottom: 0;
-}
-
 /* .expand-btn (the comment/description "Show more" disclosure) is shared
    across the detail dialogs and lives in main.css. */
-
-.text-muted {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.attachments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.attachment-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-.attachment-preview-hint,
-.attachment-preview-status {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.attachment-preview-hint {
-  margin-bottom: var(--space-xs);
-}
-
-.attachment-link {
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.attachment-link:hover {
-  text-decoration: underline;
-}
-
-.attachment-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.attachment-preview {
-  max-width: 60px;
-  max-height: 60px;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-/* Inline audio player for audio attachments (voice messages) */
-.attachment-audio {
-  height: 2rem;
-  max-width: min(100%, 280px);
-}
-
-.small-btn {
-  padding: 0.1em 0.4em;
-  font-size: var(--text-base);
-}
 
 .inner-dialog article footer {
   display: flex;
   gap: var(--space-sm);
   justify-content: flex-end;
-}
-
-/* Collapsible compact sections */
-.compact-section {
-  margin-bottom: var(--space-sm);
-  border: 1px solid
-    var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.compact-section summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
-  cursor: pointer;
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-base);
-  background: var(--color-surface);
-  user-select: none;
-  list-style: none;
-}
-
-.compact-section summary::-webkit-details-marker {
-  display: none;
-}
-
-.compact-section summary::before {
-  content: "▸";
-  font-size: var(--text-sm);
-  transition: transform var(--transition-fast);
-  flex-shrink: 0;
-}
-
-.compact-section[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.compact-section[open] summary {
-  border-bottom: 1px solid
-    var(--color-border);
-}
-
-.compact-section > *:not(summary) {
-  padding: 0 var(--space-sm);
-}
-
-.compact-section .checklist,
-.compact-section .attachments,
-.compact-section .comments,
-.compact-section .dependencies {
-  padding-top: var(--space-xs);
-}
-
-.compact-section .add-checklist-item,
-.compact-section .add-attachment,
-.compact-section .add-comment {
-  padding: var(--space-xs) 0 var(--space-sm);
-}
-
-.count-badge {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-  padding: 0.05em 0.35em;
-  border-radius: var(--radius-full);
-  margin-left: auto;
 }
 
 </style>

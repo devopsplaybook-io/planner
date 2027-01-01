@@ -267,7 +267,7 @@ onBeforeUnmount(() => {
   top: 100%;
   left: 0;
   right: 0;
-  z-index: 100;
+  z-index: var(--z-dropdown);
   margin: 2px 0 0;
   padding: var(--space-2xs);
   list-style: none;

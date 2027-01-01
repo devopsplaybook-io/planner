@@ -17,7 +17,7 @@
       </div>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <LabelFilter v-model="selectedLabels" :labels="labelsStore.labels" />
@@ -58,7 +58,7 @@
             ×
           </button>
         </div>
-        <div v-if="recommendationStore.loading" class="loading-indicator" />
+        <Loading v-if="recommendationStore.loading" />
         <div
           v-else-if="recommendationStore.hasRecommendation"
           class="recommendation-content"
@@ -71,25 +71,15 @@
             v-if="recommendationStore.recommendation.analysis"
             class="recommendation-block"
           >
-            <div
-              v-html="
-                renderRecommendationMarkdown(
-                  recommendationStore.recommendation.analysis,
-                )
-              "
-            />
+            <!-- eslint-disable-next-line vue/no-v-html -- sanitized markdown output -->
+            <div v-html="renderRecommendationMarkdown(recommendationStore.recommendation.analysis)" />
           </div>
           <div
             v-if="recommendationStore.recommendation.recommendations"
             class="recommendation-block"
           >
-            <div
-              v-html="
-                renderRecommendationMarkdown(
-                  recommendationStore.recommendation.recommendations,
-                )
-              "
-            />
+            <!-- eslint-disable-next-line vue/no-v-html -- sanitized markdown output -->
+            <div v-html="renderRecommendationMarkdown(recommendationStore.recommendation.recommendations)" />
           </div>
         </div>
         <div v-else class="empty-state">
@@ -177,6 +167,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { renderMarkdownWithTaskLinks } from "../composables/useMarkdown";
 import { parseLabelQuery, serializeLabelQuery } from "../utils/labels";
 
@@ -328,8 +319,9 @@ onMounted(async () => {
 .dashboard {
   max-width: 800px;
   margin: 0 auto;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   height: 100%;
 }
 
@@ -347,8 +339,9 @@ section {
    area and its task-list scrolls internally when the tasks exceed that */
 .dashboard > section {
   max-height: 90%;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
 }
 
 section h2 {
@@ -365,16 +358,13 @@ section h2 {
    flex child with default flex-shrink would be squashed to a sliver instead
    of overflowing */
 .task-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: var(--space-xs);
-  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-}
-
-.task-list > * {
-  flex-shrink: 0;
 }
 
 .section-hint {

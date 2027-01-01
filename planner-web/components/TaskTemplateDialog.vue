@@ -87,7 +87,7 @@
         <i class="bi bi-check-circle" /> {{ instanceMessage }}
       </p>
 
-      <section v-if="loading" class="loading-indicator" />
+      <Loading v-if="loading" />
 
       <form v-else-if="isCreate || editing" @submit.prevent="save">
         <label>
@@ -115,21 +115,15 @@
             />
           </span>
         </label>
-        <label>
-          Description
-          <span class="with-dictation">
-            <textarea
-              ref="descriptionInput"
-              v-model="form.description"
-              placeholder="Optional description"
-            />
-            <InlineDictationButton
-              :target="descriptionInput"
-              :project-id="form.projectId"
-              aria-label="Dictate template description"
-            />
-          </span>
-        </label>
+        <DescriptionEditor
+          v-model="form.description"
+          :editing="true"
+          :project-id="form.projectId"
+          :rows="2"
+          placeholder="Optional description"
+          dictation
+          dictation-aria-label="Dictate template description"
+        />
         <label>
           Priority
           <select v-model="form.priority">
@@ -235,29 +229,13 @@
         <!-- Title & description -->
         <section class="edit-section">
           <h2 class="view-title">{{ template.title }}</h2>
-          <div
-            id="template-description-body"
-            class="markdown-collapse"
-            :class="{
-              'is-truncated': !descriptionExpanded,
-              'is-overflowing': descriptionOverflowing,
-            }"
-          >
-            <div
-              :ref="setDescriptionContentEl"
-              class="markdown-collapse-content markdown-body"
-              v-html="renderMarkdown(template.description) || 'No description'"
-            />
-          </div>
-          <button
-            v-if="descriptionOverflowing"
-            class="expand-btn"
-            :aria-expanded="descriptionExpanded"
-            aria-controls="template-description-body"
-            @click="toggleDescription"
-          >
-            {{ descriptionExpanded ? "Show less" : "Show more" }}
-          </button>
+          <DescriptionEditor
+            :model-value="template.description"
+            :editing="false"
+            :label="null"
+            content-id="template-description-body"
+            :content-key="open ? template.id : 'closed'"
+          />
         </section>
 
         <!-- Meta Info -->
@@ -285,7 +263,7 @@
                 >{{ a.userName || a.userId }}</span
               >
             </div>
-            <span v-else class="text-muted">Unassigned</span>
+            <span v-else class="text-muted text-sm">Unassigned</span>
           </div>
           <div
             v-if="template.labels && template.labels.length"
@@ -348,93 +326,30 @@
               class="checklist-item"
             >
               <label>
-                <input type="checkbox" :checked="item.done" disabled />
+                <input type="checkbox" :checked="item.done" disabled >
                 <span :class="{ done: item.done }">{{ item.text }}</span>
               </label>
             </div>
           </div>
-          <p v-else class="text-muted">No checklist items.</p>
+          <p v-else class="text-muted text-sm">No checklist items.</p>
         </details>
 
         <!-- Attachments -->
-        <details
-          class="compact-section"
+        <AttachmentList
+          ref="attachmentList"
+          :attachments="template.attachments"
+          :preview-urls="attachmentUrls"
+          :deleting-id="deletingAttachmentId"
+          :uploading="uploading"
+          :show-preview-status="false"
           :open="isSectionOpen('attachments', hasAttachments)"
+          empty-text="No attachments yet."
           @toggle="onSectionToggle('attachments', $event, hasAttachments)"
-        >
-          <summary>
-            Attachments
-            <span v-if="hasAttachments" class="count-badge">
-              {{ template.attachments.length }}
-            </span>
-          </summary>
-          <div v-if="hasAttachments" class="attachments">
-            <div
-              v-for="att in template.attachments"
-              :key="att.id"
-              class="attachment-item"
-            >
-              <div class="attachment-info">
-                <template
-                  v-if="isImageFile(att.fileName) && attachmentUrls[att.id]"
-                >
-                  <img
-                    :src="attachmentUrls[att.id]"
-                    :alt="att.fileName"
-                    class="attachment-preview"
-                    @click="
-                      fullscreenAttachment = {
-                        fileName: att.fileName,
-                        url: attachmentUrls[att.id],
-                      }
-                    "
-                  />
-                </template>
-                <audio
-                  v-else-if="isAudioFile(att.fileName) && attachmentUrls[att.id]"
-                  controls
-                  preload="none"
-                  :src="attachmentUrls[att.id]"
-                  class="attachment-audio"
-                />
-                <a
-                  v-if="isPdfFile(att.fileName) && attachmentUrls[att.id]"
-                  href="#"
-                  class="attachment-link"
-                  @click.prevent="
-                    fullscreenAttachment = {
-                      fileName: att.fileName,
-                      url: attachmentUrls[att.id],
-                    }
-                  "
-                >
-                  <i class="bi bi-file-earmark-pdf" /> {{ att.fileName }}
-                </a>
-                <a
-                  v-else
-                  href="#"
-                  rel="noopener"
-                  class="attachment-link"
-                  @click.prevent="downloadAttachment(att)"
-                >
-                  <i class="bi bi-paperclip" /> {{ att.fileName }}
-                </a>
-              </div>
-              <button
-                class="secondary small-btn"
-                :aria-busy="deletingAttachmentId === att.id"
-                @click="removeAttachment(att.id)"
-              >
-                <i class="bi bi-x" />
-              </button>
-            </div>
-          </div>
-          <p v-else class="text-muted">No attachments yet.</p>
-          <form class="add-attachment" @submit.prevent="uploadAttachment">
-            <input ref="fileInput" type="file" class="file-input" />
-            <button type="submit" :aria-busy="uploading">Upload</button>
-          </form>
-        </details>
+          @preview="fullscreenAttachment = $event"
+          @download="downloadAttachment"
+          @delete="removeAttachment"
+          @upload="uploadAttachment"
+        />
 
         <!-- Comments -->
         <details
@@ -448,97 +363,17 @@
               {{ template.comments.length }}
             </span>
           </summary>
-          <div class="comments">
-            <div
-              v-for="comment in template.comments"
-              :key="comment.id"
-              class="comment"
-            >
-              <header>
-                <div class="comment-meta">
-                  <strong>{{ comment.userName || comment.userId }}</strong>
-                  <small :title="formatDate(comment.dateCreated)">{{
-                    formatRelativeTime(comment.dateCreated)
-                  }}</small>
-                  <small
-                    v-if="
-                      comment.dateUpdated &&
-                      comment.dateUpdated !== comment.dateCreated
-                    "
-                    class="comment-edited"
-                    >(edited)</small
-                  >
-                </div>
-                <div v-if="canManageComment(comment)" class="comment-actions">
-                  <button
-                    class="comment-action-btn"
-                    aria-label="Edit comment"
-                    @click="startEditComment(comment)"
-                  >
-                    <i class="bi bi-pencil" />
-                  </button>
-                  <button
-                    class="comment-action-btn danger"
-                    aria-label="Delete comment"
-                    :aria-busy="deletingCommentId === comment.id"
-                    @click="handleDeleteComment(comment.id)"
-                  >
-                    <i class="bi bi-trash" />
-                  </button>
-                </div>
-              </header>
-              <template v-if="editingCommentId === comment.id">
-                <div class="comment-edit-form">
-                  <CommentComposer
-                    v-model="editingCommentText"
-                    :draft-key="editCommentDraftKey(comment.id)"
-                    :busy="savingComment"
-                    placeholder="Edit comment... (Markdown supported)"
-                    @submit="saveEditComment(comment.id)"
-                  />
-                  <div class="comment-edit-actions">
-                    <button
-                      class="secondary small-btn"
-                      @click="cancelEditComment"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      class="small-btn"
-                      :aria-busy="savingComment"
-                      @click="saveEditComment(comment.id)"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-              </template>
-              <div
-                v-else
-                class="comment-body markdown-body"
-                v-html="renderMarkdown(comment.text)"
-              />
-            </div>
-          </div>
-          <form class="add-comment" @submit.prevent="postComment">
-            <CommentComposer
-              v-model="newComment"
-              :draft-key="addCommentDraftKey"
-              :busy="postingComment"
-              @submit="postComment"
-            />
-            <div class="add-comment-actions">
-              <button
-                v-if="newComment.trim()"
-                type="button"
-                class="secondary small-btn"
-                @click="discardAddComment"
-              >
-                Discard
-              </button>
-              <button type="submit" :aria-busy="postingComment">Send</button>
-            </div>
-          </form>
+          <CommentThread
+            :comments="template.comments"
+            :draft-scope="open && template ? `taskTemplate.${template.id}` : null"
+            :can-manage-comment="canManageComment"
+            :submitting="postingComment"
+            :saving="savingComment"
+            :deleting-id="deletingCommentId"
+            @add="postComment"
+            @save-edit="saveEditComment"
+            @delete="handleDeleteComment"
+          />
         </details>
       </template>
 
@@ -602,21 +437,16 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
+import AttachmentList from "./AttachmentList.vue";
+import CommentThread from "./CommentThread.vue";
+import DescriptionEditor from "./DescriptionEditor.vue";
 import api from "../utils/api";
 import { cronLabel, buildDatedTitle } from "../utils/taskTemplate";
-import { renderMarkdown } from "../composables/useMarkdown";
-import { formatRelativeTime } from "../utils/relativeTime";
-import {
-  loadCommentDraft,
-  clearCommentDraft,
-} from "../composables/useCommentDraft";
 import {
   downloadAttachment as downloadAttachmentFile,
   fetchAttachmentObjectUrl,
   getAttachmentViewerKind,
-  isAudioFile,
-  isImageFile,
-  isPdfFile,
 } from "../utils/attachments";
 import { displayName } from "../utils/projectHierarchy";
 import { projectPermissionFor } from "../stores/projects";
@@ -636,13 +466,13 @@ const authStore = useAuthStore();
 const users = ref([]);
 const loading = ref(false);
 const editing = ref(false);
+const attachmentList = ref(null);
 const saving = ref(false);
 const loadError = ref("");
 const dialogError = ref("");
 const labelsText = ref("");
 const advancedMenuEl = ref(null);
 const titleInput = ref(null);
-const descriptionInput = ref(null);
 
 const form = ref(emptyForm());
 
@@ -657,10 +487,7 @@ const deleting = ref(false);
 
 // Comments / attachments (existing templates only)
 const template = computed(() => taskTemplatesStore.currentTemplate);
-const newComment = ref("");
 const postingComment = ref(false);
-const editingCommentId = ref("");
-const editingCommentText = ref("");
 const savingComment = ref(false);
 const showDeleteCommentConfirm = ref(false);
 const deleteCommentDialogEl = useModalDialog(
@@ -668,7 +495,6 @@ const deleteCommentDialogEl = useModalDialog(
 );
 const pendingDeleteCommentId = ref("");
 const deletingCommentId = ref("");
-const fileInput = ref(null);
 const uploading = ref(false);
 const deletingAttachmentId = ref("");
 const fullscreenAttachment = ref(null);
@@ -723,31 +549,11 @@ const checklistDoneCount = computed(() =>
   (template.value?.checklist || []).filter((i) => i.done).length,
 );
 
-// Long descriptions collapse behind a "Show more/less" disclosure in view
-// mode; Edit mode always shows the full text (the textarea is untouched).
-const {
-  expanded: descriptionExpanded,
-  overflowing: descriptionOverflowing,
-  setContentEl: setDescriptionContentEl,
-  toggle: toggleDescription,
-  reset: resetDescriptionCollapse,
-} = useOverflowCollapse();
 
 // Remembered collapse state of the Checklist/Attachments/Comments sections
 const { isSectionOpen, onSectionToggle } = useSectionState(
   "planner.sectionState.taskTemplateDialog",
 );
-
-// localStorage draft keys: distinct add/edit namespaces under one prefix
-const addCommentDraftKey = computed(() =>
-  props.templateId ? `planner.commentDraft.taskTemplate.${props.templateId}` : null,
-);
-
-function editCommentDraftKey(commentId) {
-  return props.templateId
-    ? `planner.commentDraft.taskTemplate.${props.templateId}.edit.${commentId}`
-    : null;
-}
 
 function emptyForm() {
   return {
@@ -788,10 +594,7 @@ watch(
     dialogError.value = "";
     instanceMessage.value = "";
     editing.value = false;
-    editingCommentId.value = "";
-    editingCommentText.value = "";
     pendingDeleteCommentId.value = "";
-    newComment.value = "";
     taskTemplatesStore.currentTemplate = null;
     try {
       const pickerRes = await api.get("/users/picker");
@@ -804,7 +607,6 @@ watch(
       try {
         const data = await taskTemplatesStore.fetchById(props.templateId);
         seedForm(data);
-        newComment.value = loadCommentDraft(addCommentDraftKey.value);
       } catch {
         loadError.value = "Failed to load the template.";
       } finally {
@@ -820,16 +622,6 @@ watch(
       form.value = emptyForm();
       form.value.projectId = storedProject?.id || fallback?.id || "";
     }
-  },
-);
-
-// Re-collapse the description when entering or leaving Edit mode; the
-// ResizeObserver re-measures overflow once the new content has rendered.
-watch(
-  () => [props.open, editing.value],
-  async () => {
-    await nextTick();
-    resetDescriptionCollapse();
   },
 );
 
@@ -994,24 +786,18 @@ async function confirmDelete() {
   }
 }
 
-function formatDate(dateStr) {
-  if (!dateStr) return "";
-  return new Date(dateStr).toLocaleString();
-}
-
 function canManageComment(comment) {
   return authStore.isAdmin || comment.userId === authStore.currentUser?.id;
 }
 
-async function postComment() {
-  const text = newComment.value.trim();
-  if (!text || !props.templateId) return;
+async function postComment(text, onSuccess) {
+  const trimmed = text.trim();
+  if (!trimmed || !props.templateId) return;
   dialogError.value = "";
   postingComment.value = true;
   try {
-    await taskTemplatesStore.addComment(props.templateId, text);
-    clearCommentDraft(addCommentDraftKey.value);
-    newComment.value = "";
+    await taskTemplatesStore.addComment(props.templateId, trimmed);
+    onSuccess?.();
   } catch (e) {
     dialogError.value = e.response?.data?.error || "Failed to add comment";
   } finally {
@@ -1019,37 +805,13 @@ async function postComment() {
   }
 }
 
-function discardAddComment() {
-  clearCommentDraft(addCommentDraftKey.value);
-  newComment.value = "";
-}
-
-function startEditComment(comment) {
-  // A stored draft (if any) wins over the comment's current text
-  editingCommentText.value =
-    loadCommentDraft(editCommentDraftKey(comment.id)) || comment.text;
-  editingCommentId.value = comment.id;
-}
-
-function cancelEditComment() {
-  clearCommentDraft(editCommentDraftKey(editingCommentId.value));
-  editingCommentId.value = "";
-  editingCommentText.value = "";
-}
-
-async function saveEditComment(commentId) {
-  if (!editingCommentText.value.trim()) return;
+async function saveEditComment(commentId, text, onSuccess) {
+  if (!text.trim()) return;
   dialogError.value = "";
   savingComment.value = true;
   try {
-    await taskTemplatesStore.updateComment(
-      props.templateId,
-      commentId,
-      editingCommentText.value,
-    );
-    clearCommentDraft(editCommentDraftKey(commentId));
-    editingCommentId.value = "";
-    editingCommentText.value = "";
+    await taskTemplatesStore.updateComment(props.templateId, commentId, text);
+    onSuccess?.();
   } catch (e) {
     dialogError.value = e.response?.data?.error || "Failed to update comment";
   } finally {
@@ -1078,14 +840,13 @@ async function deleteComment() {
   }
 }
 
-async function uploadAttachment() {
-  const input = fileInput.value;
-  if (!input || !input.files || !input.files[0]) return;
+async function uploadAttachment(file) {
+  if (!file) return;
   dialogError.value = "";
   uploading.value = true;
   try {
-    await taskTemplatesStore.uploadAttachment(props.templateId, input.files[0]);
-    input.value = "";
+    await taskTemplatesStore.uploadAttachment(props.templateId, file);
+    attachmentList.value?.resetUploadInput();
   } catch (e) {
     dialogError.value =
       e.response?.data?.error || "Failed to upload the attachment";
@@ -1200,11 +961,6 @@ function handleClose() {
   flex-wrap: wrap;
 }
 
-.text-muted {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
 .priority-high {
   color: var(--color-danger);
 }
@@ -1257,25 +1013,8 @@ section h4 {
   gap: var(--space-2xs);
 }
 
-.checklist-input-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-xs);
-  align-items: center;
-}
 
-.with-dictation {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
 
-.checklist-input-row button {
-  padding: 0.2em 0.5em;
-}
 
 .checklist {
   display: flex;
@@ -1305,271 +1044,10 @@ section h4 {
   color: var(--color-text-muted);
 }
 
-.attachments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.attachment-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-.attachment-link {
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.attachment-link:hover {
-  text-decoration: underline;
-}
-
-.attachment-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  min-width: 0;
-}
-
-.attachment-preview {
-  max-width: 60px;
-  max-height: 60px;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-/* Inline audio player for audio attachments (voice messages) */
-.attachment-audio {
-  height: 2rem;
-  max-width: min(100%, 280px);
-}
-
-.small-btn {
-  padding: 0.1em 0.4em;
-  font-size: var(--text-base);
-}
-
-.add-attachment {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-sm);
-  align-items: center;
-}
-
-/* The comment form stacks: composer (tabs + textarea) with the action row
-   below it, GitHub-style */
-.add-comment {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-xs);
-}
-
-.add-comment-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.comments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-}
-
-/* Comment items are plain divs on purpose: bare <article> is the design
-   language's Card component and its "article > header" bleeds outside the
-   card with negative margins, overlapping the section summary (base.css). */
-.comment {
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-.comment header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment header strong {
-  font-size: var(--text-md);
-}
-
-.comment-meta {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2xs);
-  min-width: 0;
-}
-
-.comment-edited {
-  color: var(--color-text-muted);
-  font-style: italic;
-}
-
-.comment-actions {
-  display: flex;
-  gap: var(--space-2xs);
-  margin-left: auto;
-}
-
-.comment-action-btn {
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  padding: 0 var(--space-2xs);
-  cursor: pointer;
-  line-height: 1;
-  opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
-}
-
-.comment:hover .comment-action-btn,
-.comment:focus-within .comment-action-btn {
-  opacity: 1;
-}
-
-/* Touch devices have no hover: keep the comment actions always visible */
-@media (hover: none) {
-  .comment-action-btn {
-    opacity: 1;
-  }
-}
-
-.comment-action-btn:hover {
-  color: var(--color-primary-text);
-}
-
-.comment-action-btn.danger:hover {
-  color: var(--color-danger);
-}
-
-.comment-edit-form {
-  margin-top: var(--space-xs);
-}
-
-.comment-edit-actions {
-  display: flex;
-  gap: var(--space-xs);
-  justify-content: flex-end;
-}
-
-/* Flatten heading sizes inside comment markdown so titles don't dominate */
-.comment-body.markdown-body h1,
-.comment-body.markdown-body h2,
-.comment-body.markdown-body h3,
-.comment-body.markdown-body h4,
-.comment-body.markdown-body h5,
-.comment-body.markdown-body h6 {
-  margin-top: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment-body.markdown-body h1 {
-  font-size: 1.15em;
-}
-.comment-body.markdown-body h2 {
-  font-size: 1.08em;
-}
-.comment-body.markdown-body h3 {
-  font-size: 1.02em;
-}
-.comment-body.markdown-body h4 {
-  font-size: 1em;
-}
-
-.comment-body {
-  /* flow-root keeps child margins from collapsing out of the container */
-  display: flow-root;
-  font-size: var(--text-md);
-  line-height: 1.5;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
 .inner-dialog article footer {
   display: flex;
   gap: var(--space-sm);
   justify-content: flex-end;
 }
 
-/* Collapsible compact sections */
-.compact-section {
-  margin-bottom: var(--space-sm);
-  border: 1px solid
-    var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.compact-section summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
-  cursor: pointer;
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-base);
-  background: var(--color-surface);
-  user-select: none;
-  list-style: none;
-}
-
-.compact-section summary::-webkit-details-marker {
-  display: none;
-}
-
-.compact-section summary::before {
-  content: "▸";
-  font-size: var(--text-sm);
-  transition: transform var(--transition-fast);
-  flex-shrink: 0;
-}
-
-.compact-section[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.compact-section[open] summary {
-  border-bottom: 1px solid
-    var(--color-border);
-}
-
-.compact-section > *:not(summary) {
-  padding: 0 var(--space-sm);
-}
-
-.compact-section .checklist,
-.compact-section .attachments,
-.compact-section .comments {
-  padding-top: var(--space-xs);
-}
-
-.compact-section .add-attachment,
-.compact-section .add-comment {
-  padding: var(--space-xs) 0 var(--space-sm);
-}
-
-.count-badge {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-  padding: 0.05em 0.35em;
-  border-radius: var(--radius-full);
-  margin-left: auto;
-}
 </style>

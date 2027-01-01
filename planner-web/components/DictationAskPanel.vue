@@ -137,7 +137,7 @@ function submit() {
 
 .ask-error {
   margin: 0;
-  color: #842029;
+  color: var(--color-danger);
   font-size: var(--text-sm);
 }
 

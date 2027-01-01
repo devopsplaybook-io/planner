@@ -19,7 +19,7 @@
       </button>
     </div>
 
-    <div v-if="inboxStore.loading" class="loading-indicator" />
+    <Loading v-if="inboxStore.loading" />
 
     <div v-else-if="inboxStore.error" class="state state--error">
       <i class="bi bi-exclamation-triangle" />
@@ -72,6 +72,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 const emit = defineEmits(["close"]);
 
 const inboxStore = useInboxStore();
@@ -223,8 +224,9 @@ onUnmounted(() => {
 
 <style scoped>
 .inbox-panel {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-sm);
 }
 
@@ -274,14 +276,15 @@ onUnmounted(() => {
 .filter-count {
   font-size: var(--text-xs);
   background: var(--color-primary);
-  color: var(--color-on-primary, #fff);
+  color: var(--color-on-primary);
   border-radius: var(--radius-full);
   padding: 0 0.4em;
 }
 
 .entry-list {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-sm);
 }
 
@@ -310,7 +313,7 @@ onUnmounted(() => {
 }
 
 .state--error {
-  color: var(--color-danger, #d64545);
+  color: var(--color-danger);
 }
 
 .load-more {

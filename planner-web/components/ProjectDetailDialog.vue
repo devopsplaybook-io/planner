@@ -68,7 +68,7 @@
         </button>
       </div>
 
-      <section v-if="loading" class="loading-indicator" />
+      <Loading v-if="loading" />
 
       <template v-else-if="project">
         <!-- Editable Fields -->
@@ -81,7 +81,7 @@
               type="text"
               required
               :disabled="isFrozen"
-            />
+            >
             <p
               v-if="editing && !isFrozen && namePreview"
               class="name-preview"
@@ -96,44 +96,13 @@
               >
             </h2>
           </label>
-          <label>
-            Description
-            <textarea
-              v-if="editing"
-              v-model="editForm.description"
-              rows="3"
-              :disabled="isFrozen"
-            />
-            <div
-              v-else
-              id="project-description-body"
-              class="markdown-collapse"
-              :class="{
-                'is-truncated': !descriptionExpanded,
-                'is-overflowing': descriptionOverflowing,
-              }"
-            >
-              <div
-                :ref="setDescriptionContentEl"
-                class="markdown-collapse-content markdown-body"
-                v-html="
-                  renderMarkdown(project.description) || 'No description'
-                "
-              />
-            </div>
-          </label>
-          <!-- Outside the <label>: a <button> is a labelable element, so
-               leaving it inside would forward clicks on the description text
-               to the toggle. -->
-          <button
-            v-if="!editing && descriptionOverflowing"
-            class="expand-btn"
-            :aria-expanded="descriptionExpanded"
-            aria-controls="project-description-body"
-            @click="toggleDescription"
-          >
-            {{ descriptionExpanded ? "Show less" : "Show more" }}
-          </button>
+          <DescriptionEditor
+            v-model="editForm.description"
+            :editing="editing"
+            :disabled="isFrozen"
+            content-id="project-description-body"
+            :content-key="projectId"
+          />
         </section>
 
         <!-- Meta Info (read-only summary, display mode) -->
@@ -194,7 +163,7 @@
                 type="radio"
                 value="public"
                 :disabled="isFrozen"
-              />
+              >
               Public
               <small>Visible to all users</small>
             </label>
@@ -204,7 +173,7 @@
                 type="radio"
                 value="restricted"
                 :disabled="isFrozen"
-              />
+              >
               Restricted
               <small>Only visible to selected users</small>
             </label>
@@ -212,10 +181,10 @@
           <UserMultiSelect
             v-if="editVisibility === 'restricted'"
             v-model="editUserAccess"
+            v-model:permissions="editUserPermissions"
             :users="availableUsers"
             :disabled="isFrozen"
             with-permissions
-            v-model:permissions="editUserPermissions"
           />
         </section>
 
@@ -229,12 +198,12 @@
           </p>
           <div class="visibility-controls">
             <label class="radio-label">
-              <input v-model="editArchived" type="radio" :value="false" />
+              <input v-model="editArchived" type="radio" :value="false" >
               Active
               <small>Normal project</small>
             </label>
             <label class="radio-label">
-              <input v-model="editArchived" type="radio" :value="true" />
+              <input v-model="editArchived" type="radio" :value="true" >
               Archived
               <small>Read-only, hidden from lists</small>
             </label>
@@ -261,7 +230,7 @@
                   type="checkbox"
                   :value="status"
                   :disabled="isFrozen || status === 'Done'"
-                />
+                >
                 {{ status }}
               </label>
               <span v-if="status === 'Done'" class="done-lock">
@@ -396,7 +365,8 @@
 </template>
 
 <script setup>
-import { renderMarkdown } from "../composables/useMarkdown";
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
+import DescriptionEditor from "./DescriptionEditor.vue";
 import api from "../utils/api";
 import { permissionLabel } from "../stores/projects";
 import {
@@ -458,15 +428,6 @@ function settleConfirm(result) {
   showConfirm.value = false;
   resolve(result);
 }
-// Long descriptions collapse behind a "Show more/less" disclosure in view
-// mode; Edit mode always shows the full text (the textarea is untouched).
-const {
-  expanded: descriptionExpanded,
-  overflowing: descriptionOverflowing,
-  setContentEl: setDescriptionContentEl,
-  toggle: toggleDescription,
-  reset: resetDescriptionCollapse,
-} = useOverflowCollapse();
 
 // --- Visibility management (admin) ---
 const editVisibility = ref("public");
@@ -553,16 +514,6 @@ watch(
     }
   },
   { immediate: true },
-);
-
-// Re-collapse the description when switching projects or leaving Edit mode;
-// the ResizeObserver re-measures overflow once the new content has rendered.
-watch(
-  () => [props.projectId, editing.value],
-  async () => {
-    await nextTick();
-    resetDescriptionCollapse();
-  },
 );
 
 function handleClose() {
@@ -917,7 +868,7 @@ async function deleteProject() {
 
 .badge-archived {
   background: var(--color-text-muted);
-  color: var(--color-surface, #fff);
+  color: var(--color-surface);
 }
 
 section {
@@ -1032,7 +983,7 @@ section {
 
 .status-warning {
   font-size: var(--text-sm);
-  color: var(--color-warning, #b58900);
+  color: var(--color-warning);
   display: flex;
   align-items: center;
   gap: var(--space-2xs);

@@ -1,16 +1,38 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { fileURLToPath } from "node:url";
+import { themeInitScriptEntry, themeScriptNonceFromEnv } from "@devopsplaybook.io/common-web/composables/theme";
+import { legacyThemeMigrationScriptEntry } from "./utils/themeMigration";
 
 export default defineNuxtConfig({
   ssr: false,
   experimental: {
     viteEnvironmentApi: true,
   },
+  typescript: {
+    // nuxt.config.ts and utils/themeMigration.ts import raw common-web TS
+    // sources while running under the node tsconfig, which has no app path aliases.
+    nodeTsConfig: {
+      compilerOptions: {
+        paths: {
+          "@devopsplaybook.io/common-web": [
+            "../node_modules/@devopsplaybook.io/common-web",
+          ],
+          "@devopsplaybook.io/common-web/*": [
+            "../node_modules/@devopsplaybook.io/common-web/*",
+          ],
+        },
+      },
+    },
+  },
   app: {
     head: {
       charset: "utf-8",
       viewport: "width=device-width, initial-scale=1",
       title: "Planner",
+      script: [
+        legacyThemeMigrationScriptEntry(themeScriptNonceFromEnv()),
+        themeInitScriptEntry(themeScriptNonceFromEnv()),
+      ],
       meta: [
         { name: "description", content: "planner" },
         { name: "theme-color", content: "#12191f" },

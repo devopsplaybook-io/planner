@@ -7,7 +7,7 @@
       </hgroup>
     </header>
 
-    <div v-if="loading" class="loading-indicator" />
+    <Loading v-if="loading" />
 
     <template v-else>
       <div v-if="entries.length === 0" class="empty-state">
@@ -95,6 +95,7 @@
 </template>
 
 <script setup>
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
 import { useInfiniteScroll } from "@vueuse/core";
 import { readableTextColor } from "../utils/statusColor";
 import { displayName } from "../utils/projectHierarchy";
@@ -287,24 +288,6 @@ useRegularRefresh(() => fetchFeed({ silent: true }));
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
-}
-
-/* Status badge (same look as TaskCard's) colored via the status catalog,
-   then the project name fills the rest of the row with an ellipsis */
-.status-badge {
-  flex-shrink: 0;
-  max-width: 70%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-wider);
-  text-transform: uppercase;
-  padding: 0.1em 0.5em;
-  border-radius: var(--radius-full);
-  background: var(--color-text-muted);
-  color: #fff;
-  white-space: nowrap;
 }
 
 .project-name {

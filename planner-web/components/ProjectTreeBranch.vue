@@ -71,7 +71,7 @@ const emit = defineEmits(["open"]);
   position: absolute;
   top: -0.6em;
   right: 0.5em;
-  z-index: 1;
-  color: var(--color-warning, #b58900);
+  z-index: var(--z-base);
+  color: var(--color-warning);
 }
 </style>

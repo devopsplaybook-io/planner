@@ -30,7 +30,7 @@
             placeholder="Your username"
             required
             autocomplete="username"
-          />
+          >
         </label>
 
         <label>
@@ -41,7 +41,7 @@
             placeholder="Your password"
             required
             autocomplete="current-password"
-          />
+          >
         </label>
 
         <label v-if="isSetup">
@@ -52,7 +52,7 @@
             placeholder="Confirm password"
             required
             autocomplete="new-password"
-          />
+          >
         </label>
 
         <footer>

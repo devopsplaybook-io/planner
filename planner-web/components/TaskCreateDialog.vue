@@ -54,7 +54,7 @@
               :aria-invalid="titleInvalid ? 'true' : undefined"
               placeholder="Task title"
               @input="titleInvalid = false"
-            />
+            >
             <InlineDictationButton
               :target="titleInput"
               :project-id="form.projectId"
@@ -87,7 +87,7 @@
         </label>
         <label>
           Due date
-          <input v-model="form.dueDate" type="date" />
+          <input v-model="form.dueDate" type="date" >
         </label>
         <fieldset>
           <legend>Assignees</legend>
@@ -114,7 +114,7 @@
                 v-model="form.checklist[idx].text"
                 type="text"
                 placeholder="Checklist item"
-              />
+              >
               <InlineDictationButton
                 :target="() => checklistInputs[idx]"
                 :project-id="form.projectId"
@@ -270,25 +270,3 @@ async function createTask() {
   }
 }
 </script>
-
-<style scoped>
-.with-dictation {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-
-.checklist-input-row {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-xs);
-  align-items: center;
-}
-
-.checklist-input-row button {
-  padding: 0.2em 0.5em;
-}
-</style>

@@ -119,7 +119,7 @@ span + i.bi {
    sized to the icon instead of Pico's full button metrics */
 .icon-btn,
 .close-btn {
-  padding: 0.25em 0.5em;
+  padding: var(--pad-icon-btn);
   font-size: var(--text-lg);
   line-height: 1;
   min-width: auto;
@@ -172,7 +172,7 @@ span + i.bi {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.25em 0.5em;
+  padding: var(--pad-icon-btn);
   font-size: var(--text-lg);
   line-height: 1;
   min-width: auto;
@@ -199,7 +199,7 @@ span + i.bi {
   position: absolute;
   top: calc(100% + 2px);
   right: 0;
-  z-index: 100;
+  z-index: var(--z-dropdown);
   min-width: max-content;
   margin: 0;
   padding: var(--space-2xs);
@@ -248,22 +248,29 @@ span + i.bi {
 .tag,
 .label-tag {
   display: inline-block;
-  padding: 0.1em 0.4em;
+  padding: var(--pad-tag);
   border-radius: var(--radius-sm);
   background: var(--color-primary-soft);
   color: var(--color-primary-text);
   font-size: var(--text-base);
 }
 
-/* Status badge (larger variant) */
+/* Status badge pill, colored from the status catalog via inline style.
+   Shared by TaskCard and the update feed. */
 .status-badge {
-  display: inline-block;
-  padding: 0.2em 0.5em;
-  border-radius: var(--radius-sm);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-  font-size: var(--text-base);
-  width: fit-content;
+  flex-shrink: 0;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wider);
+  text-transform: uppercase;
+  padding: var(--pad-chip);
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+  color: var(--color-on-primary);
+  white-space: nowrap;
 }
 
 /* ============================================
@@ -296,6 +303,35 @@ span + i.bi {
 .text-muted {
   color: var(--color-text-muted);
   font-size: var(--text-base);
+}
+
+.text-sm {
+  font-size: var(--text-sm);
+}
+
+/* ============================================
+   Shared dictation input row and checklist row
+   ============================================ */
+
+/* Input + inline dictation button strip used across dialogs */
+.with-dictation {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.checklist-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xs);
+  align-items: center;
+}
+
+.checklist-input-row button {
+  padding: var(--pad-control-sm);
 }
 
 /* ============================================
@@ -390,6 +426,81 @@ span + i.bi {
   border-radius: 0;
 }
 
+.small-btn {
+  padding: var(--pad-tag);
+  font-size: var(--text-base);
+}
+
+/* ============================================
+   Collapsible compact sections (detail dialogs)
+   ============================================ */
+
+.compact-section {
+  margin-bottom: var(--space-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.compact-section summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-base);
+  background: var(--color-surface);
+  user-select: none;
+  list-style: none;
+}
+
+.compact-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.compact-section summary::before {
+  content: "▸";
+  font-size: var(--text-sm);
+  transition: transform var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.compact-section[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.compact-section[open] summary {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.compact-section > *:not(summary) {
+  padding: 0 var(--space-sm);
+}
+
+.compact-section .checklist,
+.compact-section .attachments,
+.compact-section .comments,
+.compact-section .dependencies {
+  padding-top: var(--space-xs);
+}
+
+.compact-section .add-checklist-item,
+.compact-section .add-attachment,
+.compact-section .add-comment {
+  padding: var(--space-xs) 0 var(--space-sm);
+}
+
+.count-badge {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+  padding: 0.05em 0.35em;
+  border-radius: var(--radius-full);
+  margin-left: auto;
+}
+
 /* ============================================
    Markdown Rendered Content
    ============================================ */
@@ -449,7 +560,7 @@ span + i.bi {
 
 .markdown-body code {
   font-size: var(--text-sm);
-  padding: 0.15em 0.35em;
+  padding: var(--pad-code);
   border-radius: var(--radius-sm);
   background: var(--color-code-bg);
 }

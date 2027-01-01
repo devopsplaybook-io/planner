@@ -34,7 +34,7 @@
                 v-model="replacement"
                 type="text"
                 :aria-label="`Correction for ${segment.text}`"
-              />
+              >
             </label>
             <div class="confidence-editor-actions">
               <button type="submit" :disabled="!replacement.trim()">
@@ -164,9 +164,9 @@ function addVocabulary(index) {
   display: inline-flex;
   align-items: baseline;
   gap: var(--space-2xs);
-  border: 1px solid var(--color-warning, #b8860b);
+  border: 1px solid var(--color-warning);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-warning, #b8860b) 14%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
   color: inherit;
   cursor: pointer;
   padding: 0.05em 0.35em;
@@ -175,7 +175,7 @@ function addVocabulary(index) {
 
 .confidence-span:hover,
 .confidence-span[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--color-warning, #b8860b) 26%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 26%, transparent);
 }
 
 .confidence-value {

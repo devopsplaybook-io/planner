@@ -62,7 +62,7 @@
         </button>
       </div>
 
-      <section v-if="loading" class="loading-indicator" />
+      <Loading v-if="loading" />
 
       <template v-else-if="note">
         <!-- Editable Fields -->
@@ -75,7 +75,7 @@
                 v-model="editForm.title"
                 type="text"
                 required
-              />
+              >
               <InlineDictationButton
                 :target="editTitleInput"
                 :project-id="note.projectId"
@@ -84,48 +84,15 @@
             </span>
             <h2 v-else>{{ note.title }}</h2>
           </label>
-          <label>
-            Description
-            <span v-if="editing" class="with-dictation">
-              <textarea
-                ref="editDescriptionInput"
-                v-model="editForm.description"
-                rows="3"
-              />
-              <InlineDictationButton
-                :target="editDescriptionInput"
-                :project-id="note.projectId"
-                aria-label="Dictate note content"
-              />
-            </span>
-            <div
-              v-else
-              id="note-description-body"
-              class="markdown-collapse"
-              :class="{
-                'is-truncated': !descriptionExpanded,
-                'is-overflowing': descriptionOverflowing,
-              }"
-            >
-              <div
-                :ref="setDescriptionContentEl"
-                class="markdown-collapse-content markdown-body"
-                v-html="renderMarkdown(note.description) || 'No description'"
-              />
-            </div>
-          </label>
-          <!-- Outside the <label>: a <button> is a labelable element, so
-               leaving it inside would forward clicks on the description text
-               to the toggle. -->
-          <button
-            v-if="!editing && descriptionOverflowing"
-            class="expand-btn"
-            :aria-expanded="descriptionExpanded"
-            aria-controls="note-description-body"
-            @click="toggleDescription"
-          >
-            {{ descriptionExpanded ? "Show less" : "Show more" }}
-          </button>
+          <DescriptionEditor
+            v-model="editForm.description"
+            :editing="editing"
+            :project-id="note.projectId"
+            dictation
+            dictation-aria-label="Dictate note content"
+            content-id="note-description-body"
+            :content-key="noteId"
+          />
         </section>
 
         <!-- Meta Info -->
@@ -155,74 +122,21 @@
         </section>
 
         <!-- Attachments -->
-        <details
-          class="compact-section"
+        <AttachmentList
+          ref="attachmentList"
+          :attachments="note.attachments"
+          :preview-urls="attachmentUrls"
+          :deleting-id="deletingAttachmentId"
+          :uploading="uploading"
+          :show-audio="false"
+          :show-preview-status="false"
           :open="isSectionOpen('attachments', hasAttachments)"
           @toggle="onSectionToggle('attachments', $event, hasAttachments)"
-        >
-          <summary>
-            Attachments
-            <span v-if="hasAttachments" class="count-badge">
-              {{ note.attachments.length }}
-            </span>
-          </summary>
-          <div v-if="hasAttachments" class="attachments">
-            <div
-              v-for="att in note.attachments"
-              :key="att.id"
-              class="attachment-item"
-            >
-              <div class="attachment-info">
-                <template v-if="isImageFile(att.fileName) && attachmentUrls[att.id]">
-                  <img
-                    :src="attachmentUrls[att.id]"
-                    :alt="att.fileName"
-                    class="attachment-preview"
-                    @click="
-                      fullscreenAttachment = {
-                        fileName: att.fileName,
-                        url: attachmentUrls[att.id],
-                      }
-                    "
-                  />
-                </template>
-                <a
-                  v-if="isPdfFile(att.fileName) && attachmentUrls[att.id]"
-                  href="#"
-                  class="attachment-link"
-                  @click.prevent="
-                    fullscreenAttachment = {
-                      fileName: att.fileName,
-                      url: attachmentUrls[att.id],
-                    }
-                  "
-                >
-                  <i class="bi bi-file-earmark-pdf" /> {{ att.fileName }}
-                </a>
-                <a
-                  v-else
-                  href="#"
-                  rel="noopener"
-                  class="attachment-link"
-                  @click.prevent="downloadAttachment(att)"
-                >
-                  <i class="bi bi-paperclip" /> {{ att.fileName }}
-                </a>
-              </div>
-              <button
-                class="secondary small-btn"
-                :aria-busy="deletingAttachmentId === att.id"
-                @click="deleteAttachment(att.id)"
-              >
-                <i class="bi bi-x" />
-              </button>
-            </div>
-          </div>
-          <form class="add-attachment" @submit.prevent="uploadAttachment">
-            <input ref="fileInput" type="file" class="file-input" />
-            <button type="submit" :aria-busy="uploading">Upload</button>
-          </form>
-        </details>
+          @preview="fullscreenAttachment = $event"
+          @download="downloadAttachment"
+          @delete="deleteAttachment"
+          @upload="uploadAttachment"
+        />
 
         <!-- Comments -->
         <details
@@ -236,86 +150,17 @@
               {{ note.comments.length }}
             </span>
           </summary>
-          <div class="comments">
-            <div
-              v-for="comment in note.comments || []"
-              :key="comment.id"
-              class="comment"
-            >
-              <header>
-                <div class="comment-meta">
-                  <strong>{{ comment.userName || comment.userId }}</strong>
-                  <small :title="formatDate(comment.dateCreated)">{{
-                    formatRelativeTime(comment.dateCreated)
-                  }}</small>
-                  <small
-                    v-if="
-                      comment.dateUpdated &&
-                      comment.dateUpdated !== comment.dateCreated
-                    "
-                    class="comment-edited"
-                    >(edited)</small
-                  >
-                </div>
-                <div v-if="canModifyComment(comment)" class="comment-actions">
-                  <button
-                    class="comment-action-btn"
-                    aria-label="Edit comment"
-                    @click="startEditComment(comment)"
-                  >
-                    <i class="bi bi-pencil" />
-                  </button>
-                  <button
-                    class="comment-action-btn danger"
-                    aria-label="Delete comment"
-                    :aria-busy="deletingCommentId === comment.id"
-                    @click="handleDeleteComment(comment.id)"
-                  >
-                    <i class="bi bi-trash" />
-                  </button>
-                </div>
-              </header>
-              <template v-if="editingCommentId === comment.id">
-                <div class="comment-edit-form">
-                  <CommentComposer
-                    v-model="editingCommentText"
-                    :draft-key="editCommentDraftKey(comment.id)"
-                    :busy="savingComment"
-                    placeholder="Edit comment... (Markdown supported)"
-                    @submit="saveEditComment(comment.id)"
-                  />
-                  <div class="comment-edit-actions">
-                    <button class="secondary small-btn" @click="cancelEditComment">Cancel</button>
-                    <button class="small-btn" :aria-busy="savingComment" @click="saveEditComment(comment.id)">Save</button>
-                  </div>
-                </div>
-              </template>
-              <div
-                v-else
-                class="comment-body markdown-body"
-                v-html="renderMarkdown(comment.text)"
-              />
-            </div>
-          </div>
-          <form class="add-comment" @submit.prevent="addComment">
-            <CommentComposer
-              v-model="newComment"
-              :draft-key="addCommentDraftKey"
-              :busy="submitting"
-              @submit="addComment"
-            />
-            <div class="add-comment-actions">
-              <button
-                v-if="newComment.trim()"
-                type="button"
-                class="secondary small-btn"
-                @click="discardAddComment"
-              >
-                Discard
-              </button>
-              <button type="submit" :aria-busy="submitting">Send</button>
-            </div>
-          </form>
+          <CommentThread
+            :comments="note.comments || []"
+            :draft-scope="`note.${note.id}`"
+            :can-manage-comment="canModifyComment"
+            :submitting="submitting"
+            :saving="savingComment"
+            :deleting-id="deletingCommentId"
+            @add="addComment"
+            @save-edit="saveEditComment"
+            @delete="handleDeleteComment"
+          />
         </details>
       </template>
 
@@ -376,19 +221,15 @@
 </template>
 
 <script setup>
-import { renderMarkdown } from "../composables/useMarkdown";
-import { formatRelativeTime } from "../utils/relativeTime";
+import Loading from "@devopsplaybook.io/common-web/components/Loading.vue";
+import AttachmentList from "./AttachmentList.vue";
+import CommentThread from "./CommentThread.vue";
+import DescriptionEditor from "./DescriptionEditor.vue";
 import { MACHINE_LABEL_PREFIXES } from "../utils/labels";
-import {
-  loadCommentDraft,
-  clearCommentDraft,
-} from "../composables/useCommentDraft";
 import {
   downloadAttachment as downloadAttachmentFile,
   fetchAttachmentObjectUrl,
   getAttachmentViewerKind,
-  isImageFile,
-  isPdfFile,
 } from "../utils/attachments";
 import { displayName } from "../utils/projectHierarchy";
 
@@ -407,38 +248,25 @@ const authStore = useAuthStore();
 
 const note = computed(() => notesStore.currentNote);
 const loading = ref(false);
-const newComment = ref("");
 const submitting = ref(false);
 const showDeleteConfirm = ref(false);
 const deleteDialogEl = useModalDialog(() => showDeleteConfirm.value);
 const deleting = ref(false);
 const uploading = ref(false);
 const deletingAttachmentId = ref("");
-const fileInput = ref(null);
 const editing = ref(false);
 const saving = ref(false);
 const advancedMenuEl = ref(null);
 const editTitleInput = ref(null);
-const editDescriptionInput = ref(null);
+const attachmentList = ref(null);
 const editForm = ref({ title: "", description: "", labels: [], projectId: "" });
 const fullscreenAttachment = ref(null);
 // att.id -> blob object URL for inline previews (image / pdf). Attachments
 // are fetched with the Bearer header; the JWT never appears in an attachment
 // URL.
 const attachmentUrls = ref({});
-// Long descriptions collapse behind a "Show more/less" disclosure in view
-// mode; Edit mode always shows the full text (the textarea is untouched).
-const {
-  expanded: descriptionExpanded,
-  overflowing: descriptionOverflowing,
-  setContentEl: setDescriptionContentEl,
-  toggle: toggleDescription,
-  reset: resetDescriptionCollapse,
-} = useOverflowCollapse();
-// Comment edit/delete state
+// Comment delete state
 const deletingCommentId = ref("");
-const editingCommentId = ref("");
-const editingCommentText = ref("");
 const savingComment = ref(false);
 // Inline dismissible error banner state (replaces browser alert())
 const dialogError = ref("");
@@ -464,17 +292,6 @@ const { isSectionOpen, onSectionToggle } = useSectionState(
 const hasAttachments = computed(() => !!note.value?.attachments?.length);
 const hasComments = computed(() => !!note.value?.comments?.length);
 
-// localStorage draft keys: distinct add/edit namespaces under one prefix
-const addCommentDraftKey = computed(() =>
-  props.noteId ? `planner.commentDraft.note.${props.noteId}` : null,
-);
-
-function editCommentDraftKey(commentId) {
-  return props.noteId
-    ? `planner.commentDraft.note.${props.noteId}.edit.${commentId}`
-    : null;
-}
-
 const projectName = computed(() => {
   const project = projectsStore.projects.find(
     (p) => p.id === note.value?.projectId,
@@ -485,8 +302,6 @@ const projectName = computed(() => {
 watch(
   () => props.noteId,
   async (newId) => {
-    editingCommentId.value = "";
-    editingCommentText.value = "";
     dialogError.value = "";
     // The dialogs stay mounted at app level: a stale fullscreen viewer would
     // otherwise resurface above the next opened note
@@ -494,9 +309,6 @@ watch(
     if (newId) {
       loading.value = true;
       editing.value = false;
-      // Restore the add-comment draft first, under the NEW note's key, so
-      // a note A→B switch can never write note A's text into B's draft
-      newComment.value = loadCommentDraft(addCommentDraftKey.value);
       try {
         await notesStore.fetchById(newId);
       } catch {
@@ -509,16 +321,6 @@ watch(
     }
   },
   { immediate: true },
-);
-
-// Re-collapse the description when switching notes or leaving Edit mode; the
-// ResizeObserver re-measures overflow once the new content has rendered.
-watch(
-  () => [props.noteId, editing.value],
-  async () => {
-    await nextTick();
-    resetDescriptionCollapse();
-  },
 );
 
 // Fetch image previews and PDF blobs whenever the attachment list changes
@@ -557,11 +359,6 @@ onBeforeUnmount(() => {
   }
   attachmentUrls.value = {};
 });
-
-function formatDate(dateStr) {
-  if (!dateStr) return "";
-  return new Date(dateStr).toLocaleString();
-}
 
 function handleClose() {
   emit("close");
@@ -616,24 +413,18 @@ async function saveEdit() {
   }
 }
 
-async function addComment() {
-  if (!newComment.value.trim()) return;
+async function addComment(text, onSuccess) {
+  if (!text.trim()) return;
   dialogError.value = "";
   submitting.value = true;
   try {
-    await notesStore.addComment(props.noteId, newComment.value);
-    clearCommentDraft(addCommentDraftKey.value);
-    newComment.value = "";
+    await notesStore.addComment(props.noteId, text);
+    onSuccess?.();
   } catch (e) {
     setDialogError(e, "Failed to add comment");
   } finally {
     submitting.value = false;
   }
-}
-
-function discardAddComment() {
-  clearCommentDraft(addCommentDraftKey.value);
-  newComment.value = "";
 }
 
 function canModifyComment(comment) {
@@ -662,28 +453,13 @@ async function deleteComment() {
   }
 }
 
-function startEditComment(comment) {
-  // A stored draft (if any) wins over the comment's current text
-  editingCommentText.value =
-    loadCommentDraft(editCommentDraftKey(comment.id)) || comment.text;
-  editingCommentId.value = comment.id;
-}
-
-function cancelEditComment() {
-  clearCommentDraft(editCommentDraftKey(editingCommentId.value));
-  editingCommentId.value = "";
-  editingCommentText.value = "";
-}
-
-async function saveEditComment(commentId) {
-  if (!editingCommentText.value.trim()) return;
+async function saveEditComment(commentId, text, onSuccess) {
+  if (!text.trim()) return;
   dialogError.value = "";
   savingComment.value = true;
   try {
-    await notesStore.updateComment(props.noteId, commentId, editingCommentText.value);
-    clearCommentDraft(editCommentDraftKey(commentId));
-    editingCommentId.value = "";
-    editingCommentText.value = "";
+    await notesStore.updateComment(props.noteId, commentId, text);
+    onSuccess?.();
   } catch (e) {
     setDialogError(e, "Failed to update comment");
   } finally {
@@ -714,14 +490,13 @@ async function deleteNote() {
   }
 }
 
-async function uploadAttachment() {
-  const input = fileInput.value;
-  if (!input || !input.files || !input.files[0]) return;
+async function uploadAttachment(file) {
+  if (!file) return;
   dialogError.value = "";
   uploading.value = true;
   try {
-    await notesStore.uploadAttachment(props.noteId, input.files[0]);
-    input.value = "";
+    await notesStore.uploadAttachment(props.noteId, file);
+    attachmentList.value?.resetUploadInput();
   } catch (e) {
     setDialogError(e, "Failed to upload file");
   } finally {
@@ -772,13 +547,6 @@ async function downloadAttachment(att) {
   min-height: 60px;
 }
 
-.with-dictation {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: var(--space-xs);
-  min-width: 0;
-}
 
 .meta-section {
   display: grid;
@@ -819,283 +587,10 @@ section h4 {
   flex-wrap: wrap;
 }
 
-.comments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-}
-
-/* Comment items are plain divs on purpose: bare <article> is the design
-   language's Card component and its "article > header" bleeds outside the
-   card with negative margins, overlapping the section summary (base.css). */
-.comment {
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-.comment-body,
-.comment-edit-form {
-  margin-left: var(--space-sm);
-  border-left: 3px solid var(--color-border);
-  padding-left: var(--space-sm);
-}
-
-.comment header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment header strong {
-  font-size: var(--text-md);
-}
-
-.comment-meta {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2xs);
-  min-width: 0;
-}
-
-.comment-edited {
-  color: var(--color-text-muted);
-  font-style: italic;
-}
-
-.comment-actions {
-  display: flex;
-  gap: var(--space-2xs);
-  margin-left: auto;
-}
-
-.comment-action-btn {
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  padding: 0 var(--space-2xs);
-  cursor: pointer;
-  line-height: 1;
-  opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
-}
-
-.comment:hover .comment-action-btn,
-.comment:focus-within .comment-action-btn {
-  opacity: 1;
-}
-
-/* Touch devices have no hover: keep the comment actions always visible */
-@media (hover: none) {
-  .comment-action-btn {
-    opacity: 1;
-  }
-}
-
-.comment-action-btn:hover {
-  color: var(--color-primary-text);
-}
-
-.comment-action-btn.danger:hover {
-  color: var(--color-danger);
-}
-
-.comment-edit-form {
-  margin-top: var(--space-xs);
-}
-
-.comment-edit-form textarea {
-  width: 100%;
-  min-height: 60px;
-  margin-bottom: var(--space-xs);
-}
-
-.comment-edit-actions {
-  display: flex;
-  gap: var(--space-xs);
-  justify-content: flex-end;
-}
-
-/* Flatten heading sizes inside comment markdown so titles don't dominate */
-.comment-body.markdown-body h1,
-.comment-body.markdown-body h2,
-.comment-body.markdown-body h3,
-.comment-body.markdown-body h4,
-.comment-body.markdown-body h5,
-.comment-body.markdown-body h6 {
-  margin-top: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.comment-body.markdown-body h1 {
-  font-size: 1.15em;
-}
-.comment-body.markdown-body h2 {
-  font-size: 1.08em;
-}
-.comment-body.markdown-body h3 {
-  font-size: 1.02em;
-}
-.comment-body.markdown-body h4 {
-  font-size: 1em;
-}
-
-.comment-body {
-  display: flow-root;
-  font-size: var(--text-md);
-  line-height: 1.5;
-  overflow-wrap: break-word;
-  min-width: 0;
-}
-
-.comment-body > :first-child {
-  margin-top: 0;
-}
-
-.comment-body > :last-child {
-  margin-bottom: 0;
-}
-
-.add-attachment {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: var(--space-sm);
-  align-items: center;
-}
-
-/* The comment form stacks: composer (tabs + textarea) with the action row
-   below it, GitHub-style */
-.add-comment {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-xs);
-}
-
-.add-comment-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.attachments {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-}
-
-.attachment-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-surface);
-  border-radius: var(--radius-sm);
-}
-
-.attachment-link {
-  text-decoration: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-
-.attachment-link:hover {
-  text-decoration: underline;
-}
-
-.attachment-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.attachment-preview {
-  max-width: 60px;
-  max-height: 60px;
-  object-fit: cover;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.small-btn {
-  padding: 0.1em 0.4em;
-  font-size: var(--text-base);
-}
-
 .inner-dialog article footer {
   display: flex;
   gap: var(--space-sm);
   justify-content: flex-end;
 }
 
-/* Collapsible compact sections */
-.compact-section {
-  margin-bottom: var(--space-sm);
-  border: 1px solid
-    var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.compact-section summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-sm);
-  cursor: pointer;
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-base);
-  background: var(--color-surface);
-  user-select: none;
-  list-style: none;
-}
-
-.compact-section summary::-webkit-details-marker {
-  display: none;
-}
-
-.compact-section summary::before {
-  content: "▸";
-  font-size: var(--text-sm);
-  transition: transform var(--transition-fast);
-  flex-shrink: 0;
-}
-
-.compact-section[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.compact-section[open] summary {
-  border-bottom: 1px solid
-    var(--color-border);
-}
-
-.compact-section > *:not(summary) {
-  padding: 0 var(--space-sm);
-}
-
-.compact-section .attachments,
-.compact-section .comments {
-  padding-top: var(--space-xs);
-}
-
-.compact-section .add-attachment,
-.compact-section .add-comment {
-  padding: var(--space-xs) 0 var(--space-sm);
-}
-
-.count-badge {
-  font-size: var(--text-xs);
-  font-weight: var(--weight-normal);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-  padding: 0.05em 0.35em;
-  border-radius: var(--radius-full);
-  margin-left: auto;
-}
 </style>

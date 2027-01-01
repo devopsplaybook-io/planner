@@ -5,6 +5,34 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2027-01-01
+
+### Added
+
+- Shared design tokens for soft states, overlays, shadows, radii and z-index
+  layers, plus an extended theme contract test validating dynamic CSS
+  variables; unit-test coverage for web components (including the split
+  dialog components), composables, stores and utilities.
+
+### Changed
+
+- Web performance: `ProjectSelect` repositions from scroll/resize/observer
+  events instead of a perpetual `requestAnimationFrame` loop; Kanban and
+  calendar group tasks through computed maps instead of per-render/per-cell
+  scans.
+- Theming now consumes `@devopsplaybook.io/common-web` (`useTheme`, prepaint
+  theme script, `useAppHeight`, `OfflineBanner`/`useOfflineStatus`, `Loading`,
+  `BrowserStorage`); a prepaint migration moves the legacy localStorage
+  `theme` value to `UI_THEME` without flashing; dark-mode and hardcoded colors
+  use semantic tokens and previously undefined CSS variables were fixed.
+- Task, note and template dialogs share the extracted `DescriptionEditor`,
+  `AttachmentList` and `CommentThread` components; duplicated helpers/styles
+  were consolidated, multi-item flex layouts converted to CSS Grid, and all
+  markdown `v-html` output remains on the sanitized render pipeline.
+- `AlertMessages` from `common-web` is intentionally not adopted: `AppToast`
+  covers the current notification and navigation UX and no alert events are
+  emitted.
+
 ## [1.11.0] - 2027-01-01
 
 ### Added
