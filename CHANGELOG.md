@@ -5,6 +5,31 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2027-01-01
+
+### Changed
+
+- Dictation / STT hardening: uploads are streamed with a hard size cap and
+  guaranteed close-before-cleanup; applying actions is idempotent through
+  reserve/finalize rows; only one processing meeting import per user is
+  allowed (new migration `init-0034`, sqlite + postgres); inbox conversions
+  are claimed in a transaction to prevent double submits; recent/inbox list
+  queries use narrow projections with bounded previews; long-polling cancels
+  on client disconnect and `GET /api/dictation/:jobId` is rate-limited
+  (`RATE_LIMIT_DICTATION_JOB_MAX`, default 3000/h); `source=import` on
+  `POST /api/dictation` falls back to `dictation` and unknown `source` on
+  `/jobs` returns 400; kept audio retention follows the audio window and is
+  disabled when `DICTATION_AUDIO_KEEP_MAX_MB <= 0`; inbox/badge exclude
+  expired jobs; meeting summary failure marks the import job as error while
+  keeping the transcript; import audio shorter than
+  `DICTATION_IMPORT_MIN_DURATION_SECONDS` (default 30, 0 disables) is
+  rejected; external STT uses `STT_API_TIMEOUT_MS` (default 120000) and LLM
+  retries use jittered delays; embedded STT runs through a two-lane queue
+  shared with silence detection; telemetry spans link to job/import roots
+  including `dictation.polish`; child process output is bounded and UTF-8
+  safe; polish prompt adds an injection guard; bench CLI validates model
+  names and URLs.
+
 ## [1.8.0] - 2027-01-01
 
 ### Changed
