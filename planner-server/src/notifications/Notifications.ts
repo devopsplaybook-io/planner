@@ -11,10 +11,14 @@ import {
   NotificationsDataListAssigneesByTaskIds,
   NotificationsDataListSubscriptions,
   NotificationsDataListSubscriptionsByUser,
+  NotificationsDataListSubscriptionsByUsers,
   NotificationsDataListVisibleProjectIdsForUsers,
   NotificationsDataLogSent,
+  NotificationsDataPruneLog,
+  NotificationsDataReleaseSent,
   type PushSubscriptionRecord,
 } from "./NotificationsData";
+import { mapWithConcurrency } from "../utils/Concurrency";
 import {
   NotificationsEndpointCheckForSend,
   NotificationsEndpointCreateSendAgent,
@@ -35,6 +39,16 @@ const WEB_PUSH_SEND_TOTAL_TIMEOUT_MS = 15_000;
 // Refuses connections to non-public addresses at lookup time (anti-rebinding).
 const pushSendAgent = NotificationsEndpointCreateSendAgent();
 
+// Bounded reminder query: only overdue tasks due within this many days stay
+// eligible, scans use keyset pages, and log rows older than the retention are
+// pruned once per run.
+export const REMINDER_OVERDUE_LOOKBACK_DAYS = 30;
+export const REMINDER_PAGE_SIZE = 200;
+export const REMINDER_MAX_PAGES = 100;
+export const REMINDER_LOG_RETENTION_DAYS = 90;
+// Bounded fan-out for push sends (per notification and per subscription).
+export const NOTIFICATION_SEND_CONCURRENCY = 8;
+
 // ── Public Interface ──────────────────────────────────────────────────────────
 
 export async function NotificationsInit(configIn: Config): Promise<void> {
@@ -53,6 +67,13 @@ export async function NotificationsInit(configIn: Config): Promise<void> {
   );
 
   validateTimezone(config.WEB_PUSH_TIMEZONE);
+
+  if (!cron.validate(config.WEB_PUSH_SCHEDULE_CRON)) {
+    logger.error(
+      `[Notifications] Invalid WEB_PUSH_SCHEDULE_CRON "${config.WEB_PUSH_SCHEDULE_CRON}", due date reminders not scheduled`,
+    );
+    return;
+  }
 
   logger.info(
     `[Notifications] Scheduling due date notifications: ${config.WEB_PUSH_SCHEDULE_CRON}`,
@@ -76,21 +97,38 @@ export function NotificationsGetPublicKey(): string {
 
 // ── Due date check ────────────────────────────────────────────────────────────
 
-/** Reminder candidates: due before local midnight of the day after tomorrow. */
+/**
+ * Reminder candidates: due before local midnight of the day after tomorrow
+ * and not older than the overdue look-back window. Keyset-paged by id
+ * (ORDER BY id ASC LIMIT ?); callers pass page.afterId from the last row of
+ * the previous page.
+ * Params order: [endExclusive, overdueCutoff, "Done", (afterId), limit].
+ */
 export function buildReminderTasksQuery(
   now: Date,
   timezone: string,
   dbType: "sqlite" | "postgres" = DbUtilsGetType(),
+  page: { afterId?: string; limit?: number } = {},
 ): { sql: string; params: unknown[] } {
   const quote = (name: string) =>
     dbType === "postgres" ? `"${name}"` : name;
   const endExclusive = getZonedDateKey(now, timezone, 2);
-  return {
-    sql:
-      `SELECT id, title, status, ${quote("dueDate")}, ${quote("projectId")} FROM tasks` +
-      ` WHERE ${quote("dueDate")} IS NOT NULL AND ${quote("dueDate")} < ? AND ${quote("status")} != ?`,
-    params: [endExclusive, "Done"],
-  };
+  const overdueCutoff = getZonedDateKey(
+    now,
+    timezone,
+    -REMINDER_OVERDUE_LOOKBACK_DAYS,
+  );
+  const params: unknown[] = [endExclusive, overdueCutoff, "Done"];
+  let sql =
+    `SELECT id, title, status, ${quote("dueDate")}, ${quote("projectId")} FROM tasks` +
+    ` WHERE ${quote("dueDate")} IS NOT NULL AND ${quote("dueDate")} < ? AND ${quote("dueDate")} >= ? AND ${quote("status")} != ?`;
+  if (page.afterId) {
+    sql += ` AND id > ?`;
+    params.push(page.afterId);
+  }
+  sql += ` ORDER BY id ASC LIMIT ?`;
+  params.push(page.limit ?? REMINDER_PAGE_SIZE);
+  return { sql, params };
 }
 
 let checkAndSendInFlight = false;
@@ -121,12 +159,24 @@ export async function NotificationsCheckAndSend(
   }
 }
 
+interface DigestClaimEntry extends ReminderEntry {
+  taskId: string;
+  dueDateKey: string;
+  claimKind: string;
+}
+
 async function runCheckAndSend(now: Date): Promise<void> {
-  const { sql, params } = buildReminderTasksQuery(
-    now,
-    config.WEB_PUSH_TIMEZONE,
-  );
-  const rows = await DbUtilsQuerySQL(sql, params);
+  // Prune stale claim rows once per run (best-effort)
+  try {
+    const pruneBefore = new Date(
+      now.getTime() - REMINDER_LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    await NotificationsDataPruneLog(pruneBefore);
+  } catch (error) {
+    logger.error(
+      `[Notifications] Failed to prune notification log: ${(error as Error).message}`,
+    );
+  }
 
   const subscriptions = await NotificationsDataListSubscriptions();
   if (subscriptions.length === 0) {
@@ -139,59 +189,104 @@ async function runCheckAndSend(now: Date): Promise<void> {
     list.push(subscription);
     subscriptionsByUser.set(subscription.userId, list);
   }
+  // Users without any subscribed device are skipped before any claim
+  const subscribedUsers = new Set(subscriptionsByUser.keys());
 
   const digestOptedIn = new Set(await UsersDataListNotificationDigestOptIn());
-  const assigneesByTask = await NotificationsDataListAssigneesByTaskIds(
-    rows.map((row) => row.id as string),
-  );
-  const canSeeProject = await buildProjectVisibilityChecker(
-    [...assigneesByTask.values()].flat(),
+  const digestUsers = new Set(
+    [...digestOptedIn].filter((userId) => subscribedUsers.has(userId)),
   );
 
-  const digestEntries = new Map<string, ReminderEntry[]>();
-
-  for (const row of rows) {
-    const kind = getTaskNotificationKind(
-      row.dueDate as string,
-      row.status as string,
+  const digestEntries = new Map<string, DigestClaimEntry[]>();
+  let afterId: string | undefined;
+  for (let page = 0; page < REMINDER_MAX_PAGES; page++) {
+    const { sql, params } = buildReminderTasksQuery(
       now,
-      config.WEB_PUSH_NOTIFY_HOUR,
       config.WEB_PUSH_TIMEZONE,
+      DbUtilsGetType(),
+      { afterId, limit: REMINDER_PAGE_SIZE },
     );
-    if (!kind) {
-      continue;
+    const rows = await DbUtilsQuerySQL(sql, params);
+    if (rows.length === 0) {
+      break;
     }
-    // Personal reminders: only the assignees who can see the task's project
-    const recipients = getRecipientsForTask(
-      assigneesByTask.get(row.id as string) ?? [],
-      (userId) => canSeeProject(userId, row.projectId as string),
+    afterId = rows[rows.length - 1].id as string;
+    const assigneesByTask = await NotificationsDataListAssigneesByTaskIds(
+      rows.map((row) => row.id as string),
     );
-    if (recipients.length === 0) {
-      continue;
-    }
-    // First sender to log the entry wins; skips duplicates on later runs
-    const claimed = await NotificationsDataLogSent(
-      row.id as string,
-      (row.dueDate as string).substring(0, 10),
-      getClaimKind(kind, now),
+    const canSeeProject = await buildProjectVisibilityChecker(
+      [...assigneesByTask.values()].flat(),
     );
-    if (!claimed) {
-      continue;
-    }
-    for (const userId of recipients) {
-      if (digestOptedIn.has(userId)) {
-        const entries = digestEntries.get(userId) ?? [];
-        entries.push({ title: row.title as string, kind });
-        digestEntries.set(userId, entries);
-      } else {
-        const userSubscriptions = subscriptionsByUser.get(userId) ?? [];
-        await sendToSubscriptions(
-          userSubscriptions,
-          row.id as string,
-          row.title as string,
-          kind,
-        );
+
+    for (const row of rows) {
+      const kind = getTaskNotificationKind(
+        row.dueDate as string,
+        row.status as string,
+        now,
+        config.WEB_PUSH_NOTIFY_HOUR,
+        config.WEB_PUSH_TIMEZONE,
+      );
+      if (!kind) {
+        continue;
       }
+      // Personal reminders: only the assignees who can see the task's project
+      // and have at least one subscribed device
+      const recipients = getRecipientsForTask(
+        assigneesByTask.get(row.id as string) ?? [],
+        (userId) => canSeeProject(userId, row.projectId as string),
+      ).filter((userId) => subscribedUsers.has(userId));
+      if (recipients.length === 0) {
+        continue;
+      }
+      const dueDateKey = (row.dueDate as string).substring(0, 10);
+      const claimKind = getClaimKind(kind, now);
+      for (const userId of recipients) {
+        const channel = digestUsers.has(userId) ? "digest" : "push";
+        // First sender to log the entry wins; skips duplicates on later runs
+        const claimed = await NotificationsDataLogSent(
+          row.id as string,
+          dueDateKey,
+          claimKind,
+          userId,
+          channel,
+        );
+        if (!claimed) {
+          continue;
+        }
+        if (channel === "digest") {
+          const entries = digestEntries.get(userId) ?? [];
+          entries.push({
+            title: row.title as string,
+            kind,
+            taskId: row.id as string,
+            dueDateKey,
+            claimKind,
+          });
+          digestEntries.set(userId, entries);
+        } else {
+          const userSubscriptions = subscriptionsByUser.get(userId) ?? [];
+          const result = await sendToSubscriptions(
+            userSubscriptions,
+            row.id as string,
+            row.title as string,
+            kind,
+          );
+          if (result.transientFailure) {
+            // Nothing was delivered and the failure may be transient: release
+            // the claim so the next run retries
+            await NotificationsDataReleaseSent(
+              row.id as string,
+              dueDateKey,
+              claimKind,
+              userId,
+              channel,
+            );
+          }
+        }
+      }
+    }
+    if (rows.length < REMINDER_PAGE_SIZE) {
+      break;
     }
   }
 
@@ -207,8 +302,20 @@ async function runCheckAndSend(now: Date): Promise<void> {
         getZonedDateKey(now, config.WEB_PUSH_TIMEZONE, 0),
       ),
     );
-    for (const subscription of userSubscriptions) {
-      await sendPushToSubscription(subscription, payload);
+    const result = await sendPayloadToSubscriptions(
+      userSubscriptions,
+      payload,
+    );
+    if (result.transientFailure) {
+      for (const entry of entries) {
+        await NotificationsDataReleaseSent(
+          entry.taskId,
+          entry.dueDateKey,
+          entry.claimKind,
+          userId,
+          "digest",
+        );
+      }
     }
   }
 }
@@ -416,13 +523,20 @@ export async function NotificationsTaskUpdated(
       // Same tag replaces the previous update notification instead of stacking
       tag: `task-${task.id}-update`,
     });
-    for (const userId of recipients) {
-      const subscriptions =
-        await NotificationsDataListSubscriptionsByUser(userId);
-      for (const subscription of subscriptions) {
-        await sendPushToSubscription(subscription, payload);
-      }
-    }
+    const subscriptionsByUser =
+      await NotificationsDataListSubscriptionsByUsers(recipients);
+    await mapWithConcurrency(
+      recipients,
+      NOTIFICATION_SEND_CONCURRENCY,
+      async (userId) => {
+        const subscriptions = subscriptionsByUser.get(userId) ?? [];
+        await mapWithConcurrency(
+          subscriptions,
+          NOTIFICATION_SEND_CONCURRENCY,
+          (subscription) => sendPushToSubscription(subscription, payload),
+        );
+      },
+    );
   } catch (error) {
     logger.error(
       `[Notifications] Failed to send task update notifications: ${(error as Error).message}`,
@@ -581,11 +695,18 @@ function withTotalTimeout<T>(
   });
 }
 
-/** Sends a push payload to one subscription, cleaning it up when expired. */
+export type PushSendResult = "sent" | "dropped" | "transient-failure";
+
+/**
+ * Sends a push payload to one subscription, cleaning it up when expired.
+ * "dropped" means nothing is retryable (blocked/non-public endpoint or an
+ * expired 404/410 subscription); "transient-failure" means the send may
+ * succeed on a later run (unresolved DNS, timeout, 5xx/other send errors).
+ */
 async function sendPushToSubscription(
   subscription: PushSubscriptionRecord,
   payload: string,
-): Promise<void> {
+): Promise<PushSendResult> {
   // Re-validate and resolve before every send: rows written before the
   // validation existed (or corrupted afterwards) must never be called, and a
   // hostname that now resolves to an internal address must not be contacted.
@@ -596,13 +717,13 @@ async function sendPushToSubscription(
       logger.error(
         `[Notifications] Skipping push to an unresolved endpoint: ${subscription.endpoint}`,
       );
-      return;
+      return "transient-failure";
     }
     logger.error(
       "[Notifications] Dropping subscription with a non-public endpoint",
     );
     await NotificationsDataDeleteSubscriptionByEndpoint(subscription.endpoint);
-    return;
+    return "dropped";
   }
   try {
     await withTotalTimeout(
@@ -613,6 +734,7 @@ async function sendPushToSubscription(
       ),
       WEB_PUSH_SEND_TOTAL_TIMEOUT_MS,
     );
+    return "sent";
   } catch (error) {
     const statusCode = (error as { statusCode?: number })?.statusCode;
     if (statusCode === 404 || statusCode === 410) {
@@ -620,6 +742,7 @@ async function sendPushToSubscription(
       await NotificationsDataDeleteSubscriptionByEndpoint(
         subscription.endpoint,
       );
+      return "dropped";
     }
     // web-push does not follow redirects and a 3xx is already a send failure:
     // re-check the target so a redirect to an internal host is never followed.
@@ -645,6 +768,7 @@ async function sendPushToSubscription(
     logger.error(
       `[Notifications] Push failed (status=${statusCode || "n/a"}): ${(error as Error).message}`,
     );
+    return "transient-failure";
   }
 }
 
@@ -665,12 +789,27 @@ function getClaimKind(kind: NotificationKind, now: Date): string {
     : kind;
 }
 
+async function sendPayloadToSubscriptions(
+  subscriptions: PushSubscriptionRecord[],
+  payload: string,
+): Promise<{ delivered: boolean; transientFailure: boolean }> {
+  const results = await mapWithConcurrency(
+    subscriptions,
+    NOTIFICATION_SEND_CONCURRENCY,
+    (subscription) => sendPushToSubscription(subscription, payload),
+  );
+  const delivered = results.some((result) => result === "sent");
+  const transientFailure =
+    !delivered && results.some((result) => result === "transient-failure");
+  return { delivered, transientFailure };
+}
+
 async function sendToSubscriptions(
   subscriptions: PushSubscriptionRecord[],
   taskId: string,
   taskTitle: string,
   kind: NotificationKind,
-): Promise<void> {
+): Promise<{ delivered: boolean; transientFailure: boolean }> {
   const payload = JSON.stringify({
     title: KIND_TITLES[kind],
     body: taskTitle,
@@ -678,7 +817,5 @@ async function sendToSubscriptions(
     // Same tag replaces the previous reminder instead of stacking
     tag: `${taskId}-${kind}`,
   });
-  for (const subscription of subscriptions) {
-    await sendPushToSubscription(subscription, payload);
-  }
+  return sendPayloadToSubscriptions(subscriptions, payload);
 }

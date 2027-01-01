@@ -45,7 +45,9 @@ Tasks that used to repeat are now created from task templates (see [TASK_TEMPLAT
 
 [x] Attachments: an upload larger than the configured `ATTACHMENT_MAX_SIZE` answers 413, removes the partial file and records no attachment; a file exactly at the limit is accepted. Successful uploads keep answering 201. Attachment payloads (task, clone and upload responses) never expose server file paths; downloads stream by attachment id with an RFC 6266 `Content-Disposition` carrying an ASCII fallback plus a UTF-8 `filename*`, so non-ASCII names download with their exact name. Uploads are stored under the configured `DATA_DIR` (the server config, the single source of truth shared with the database and dictation data).
 
-[x] Field validation: on create and update the server validates the task fields — title is a non-empty string of at most 200 characters, description at most 50,000 characters, priority must be one of high/medium/low, due date must be a strict calendar date `YYYY-MM-DD` (null or empty clears it), and the checklist holds at most 25 items of at most 200 characters each with a boolean done flag; invalid input answers 400 and persists nothing. Cancelling a task truncates the base title so appending " [cancelled]" keeps the result within the 200-character cap.
+[x] Field validation: on create and update the server validates the task fields — title is a non-empty string of at most 200 characters, description at most 50,000 characters, priority must be one of high/medium/low, due date must be a strict calendar date `YYYY-MM-DD` (null or empty clears it), and the checklist holds at most 25 items of at most 200 characters each with a boolean done flag; invalid input answers 400 and persists nothing. Cancelling a task truncates the base title so appending " [cancelled]" keeps the result within the 200-character cap. Cancelling requires the All permission, evaluated as a transition (resulting status Done and title ending in " [cancelled]" from a non-cancelled task), so splitting the rename and the Done move into two requests cannot bypass the requirement.
+[x] Comment validation: task and template comment text must be a non-empty string of at most 10,000 characters; invalid or oversized bodies answer 400 and persist nothing.
+[x] List filter caps: the `projectIds` filter accepts at most 200 ids and the `labels` filter at most 50 labels; larger lists answer 400 instead of building unbounded IN clauses.
 
 ## Task Dialog UX
 
@@ -95,6 +97,7 @@ Tasks that used to repeat are now created from task templates (see [TASK_TEMPLAT
 - `assigneeUserId` — only tasks assigned to this user, in all statuses.
 - `labels` — comma-separated label names; only tasks carrying every listed label are returned.
 - `limit` / `offset` — pagination: `limit` defaults to 1000 and is capped at 1000 (larger, non-positive or non-integer values answer 400); `offset` defaults to 0 and must be a non-negative integer.
+- `projectIds` accepts at most 200 ids and `labels` at most 50 names (400 otherwise), bounding the generated `IN` clauses.
 - [x] `fields` — sparse fieldsets: comma-separated allowlist of top-level task keys (`id`, `projectId`, `title`, `description`, `status`, `priority`, `dueDate`, `checklist`, `assignees`, `comments`, `attachments`, `labels`, `dependencies`, `dateCreated`, `dateUpdated`); unrequested keys are omitted from the response (not sent empty), unknown names are ignored silently, and an absent or `*` value returns the full shape; unrequested child collections (comments, attachments, labels, assignees, dependencies) are not queried server-side.
 
 ## Task Label API
@@ -106,4 +109,4 @@ Tasks that used to repeat are now created from task templates (see [TASK_TEMPLAT
 - [x] Both label writes require the task to be visible (404 otherwise) and the project `update` permission (403 otherwise), like the other task sub-resources.
 - [x] Quiet mode (`quiet: true`, same permission) skips the "Labels updated" activity entry and the assignee push notification but still touches `dateUpdated` when the label set changes. It is meant for machine-managed labels (the LLM agent's transient `agent:running` state and `model:<model>` provenance) so automation does not flood the update feed or notify assignees.
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-02_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | 2027-01-01_

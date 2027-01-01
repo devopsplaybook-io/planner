@@ -39,6 +39,7 @@ import {
 jest.mock("axios");
 jest.mock("node-cron", () => ({
   schedule: jest.fn(),
+  validate: jest.fn(() => true),
 }));
 
 const mockAxios = axios as jest.Mocked<typeof axios>;

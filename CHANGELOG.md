@@ -5,6 +5,60 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2027-01-01
+
+### Changed
+
+- Task templates: moving a template now requires update permission on the
+  source project (archived sources reject moves), deleting requires the full
+  "all" permission and rejects archived projects, and a template update with
+  assignees/labels is applied in one transaction (`TaskTemplatesReplace`).
+  Template title/description/priority/checklist and comment bodies are
+  validated with the shared task validators (400 instead of 500 on bad input).
+- Notifications: due-date reminder claims are per recipient and channel
+  (`push`/`digest`) so one user's send no longer blocks another; claims are
+  released on transient failures so the next run retries, users without a
+  subscribed device are skipped before claiming, the reminder query is bounded
+  (30-day overdue look-back, 200-row keyset pages) and old log rows are pruned
+  (90 days). Task-update notifications batch subscription lookups with bounded
+  concurrency. An invalid `WEB_PUSH_SCHEDULE_CRON` is logged and skipped at
+  startup instead of throwing (recommendation scheduling behaves the same).
+  Migration `init-0033` extends the `push_notifications_log` primary key to
+  `(taskId, dueDate, kind, userId, channel)` and discards legacy rows (which had
+  no recipient), so a reminder already sent before the upgrade may fire once
+  more on the first run after it.
+- Database migrations: SQL statement splitting understands nested block
+  comments; SQLite runs each non-PRAGMA run inside a transaction and records the
+  migration in the last one (PRAGMAs stay outside and foreign-key enforcement is
+  restored on failure); PostgreSQL serializes concurrent runners with a session
+  advisory lock on a dedicated connection before reading the applied list.
+- Tasks: dependency validation batch-loads referenced tasks and their projects
+  (constant query count); cloning a task copies attachments and inserts all rows
+  in one transaction, removing copied files when it fails; the Cancel
+  permission is evaluated on the state transition so a title suffix and a Done
+  status sent in two updates still require the "all" permission; task/note
+  comment bodies are validated (non-empty string, at most 10000 characters);
+  new `init-0032` migration deduplicates `note_labels`/`task_template_labels`
+  and adds unique indexes plus composite `dateCreated` list indexes.
+- Projects: the server enforces the project hierarchy rules (name
+  normalization, case-insensitive uniqueness, delete blocked while sub-projects
+  exist) and `PUT /api/projects/:id` accepts `cascadeRename: true` to rewrite
+  descendants atomically (blocked when a descendant is archived). Project
+  creation is transactional, removing statuses resets affected tasks to the
+  first status and clears stale template initial statuses.
+- Notes: title/description are validated like tasks, inline attachments serve
+  audio files with their proper MIME type, and duplicate labels are ignored.
+- Recommendation: statistics queries are bounded and deterministically ordered
+  (500 tasks per query, 100 tasks in the cached JSON), cached files are pruned
+  (unknown users, older than 30 days), stored error text no longer echoes raw
+  provider errors, and the LLM prompts wrap user task text in `<task_data>` tags
+  with an instruction to treat it as untrusted data (task improve prompts
+  guard the same way).
+- Cleanup: runs take a cross-process lease in the `metadata` table so
+  replicas do not run cleanup concurrently.
+- Shared helper cleanups: IN-list queries are chunked, and `ProjectHierarchy`
+  mirrors the web client rules on the server.
+
 ## [1.6.0] - 2027-01-01
 
 ### Security

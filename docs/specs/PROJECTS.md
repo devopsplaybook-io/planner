@@ -45,6 +45,7 @@ Statuses are defined and ordered globally by admins in the Settings admin tabs (
   - [x] "Done" is mandatory for all projects and cannot be un-selected.
   - [x] A project must use at least 2 statuses.
   - [x] The project's statuses are stored in the global catalog order.
+  - [x] Removing a status from a project resets tasks in the removed status to the project's new first status (bumping `dateUpdated` like a regular change) and clears any template initial status that is no longer part of the project, inside the same update transaction.
 
 ## Archive
 
@@ -72,10 +73,12 @@ Projects form a hierarchy through their names: a name containing `/` nests the p
 - [x] Duplicate names are rejected on create and rename: the normalized name must be unique case-insensitively (e.g. `Home` and `home` cannot coexist). Project management is admin-only, so the validation in the admin surfaces covers all project mutations.
 - [x] Renaming a project that has sub-projects prompts to rewrite the names of all descendants (each keeps its own last segment); the rename is blocked with an actionable message (e.g. "Unarchive School first") when any affected sub-project is archived &mdash; archived projects reject edits, so a cascade that skips them silently would leave the tree inconsistent.
 - [x] Deleting a project that still has sub-projects is blocked ("delete or move the sub-projects first").
+- [x] Renaming a project with `cascadeRename: true` rewrites every descendant's name (each keeps its own last segment) inside one transaction; the cascade is rejected with 400 and changes nothing when any descendant is archived, and a non-boolean `cascadeRename` answers 400.
+- [x] Project creation is atomic: the project row and its user-access rows are written in one transaction, so a failing access row (e.g. an unknown user) leaves no project behind.
 - [x] When saving visibility (including the user access list) or status-selection changes in the project dialog of a project that has sub-projects, the admin is asked "Apply to all sub-projects?" with the custom confirmation dialog; on confirm, only the changed parts are propagated to each sub-project with ordinary update calls, and partial failures are surfaced in the dialog's inline dismissible banner (e.g. "7 of 8 sub-projects updated: School is archived"). Archiving itself is not propagated.
 - [x] Release note: project names that already contain `/` become a hierarchy from the release day &mdash; admins should review existing project names before upgrading.
   - [NEEDS CLARIFICATION: pre-existing case-insensitive duplicate names (e.g. `Home` and `home`) are not resolved by the new validation, which only guards new saves &mdash; should the release note ask admins to dedupe them manually, or should they be accepted as separate roots?]
 - [x] Whether the default project should be barred from being renamed into a sub-project path (e.g. `X/Default`) is not decided.
   - [NEEDS CLARIFICATION: the current assumption is no special-casing &mdash; the default project can live anywhere in the tree.]
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-12-01_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | 2027-01-01_

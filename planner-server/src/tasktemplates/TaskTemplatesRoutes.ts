@@ -4,6 +4,7 @@ import * as fs from "fs-extra";
 import * as path from "path";
 import * as cron from "node-cron";
 import { buildContentDisposition } from "../utils/FileUtils";
+import { ChecklistItem } from "../model/Task";
 import { TaskTemplate } from "../model/TaskTemplate";
 import { UserSession } from "../model/UserSession";
 import { AuthGetUserSession, AuthMustBeAuthenticated } from "../users/Auth";
@@ -15,6 +16,7 @@ import {
   permissionDeniedMessage,
   projectMutationError,
 } from "../projects/ProjectVisibility";
+import { Project } from "../model/Project";
 import { ProjectsDataGet } from "../projects/ProjectsData";
 import { TaskTemplatesSchedulerRefresh } from "./TaskTemplatesScheduler";
 import { createInstanceFromTemplate } from "./TaskTemplatesInstance";
@@ -23,7 +25,7 @@ import {
   TaskTemplatesDelete,
   TaskTemplatesGet,
   TaskTemplatesList,
-  TaskTemplatesUpdate,
+  TaskTemplatesReplace,
   TaskTemplateListFilters,
   addTemplateComment,
   addTemplateAttachment,
@@ -31,17 +33,21 @@ import {
   deleteTemplateComment,
   getTemplateAttachment,
   getTemplateComment,
-  replaceTemplateAssignees,
-  replaceTemplateLabels,
   updateTemplateComment,
 } from "./TaskTemplatesData";
+import { validateAssigneeList } from "../tasks/TasksRoutes";
 import {
   parseLimit,
   parseOffset,
   parseProjectIds,
-  validateAssigneeList,
+  validateCommentText,
   validateLabelList,
-} from "../tasks/TasksRoutes";
+  validateTaskChecklist,
+  validateTaskDescription,
+  validateTaskPriority,
+  validateTaskTitle,
+} from "../utils/Validation";
+import { getInlineAttachmentMimeType } from "../utils/AttachmentMime";
 
 /**
  * Validates an automation payload: a valid 5-field cron string (or null =
@@ -113,6 +119,47 @@ export function parseAutomation(value: unknown): ParsedAutomation {
   };
 }
 
+
+/**
+ * Validates the editable template fields with the same limits tasks enforce.
+ * On create the title is required; on update only provided fields are
+ * validated. Returns the normalized values, throws on invalid input.
+ */
+function validateTemplateFields(
+  body: {
+    title?: string;
+    description?: string;
+    priority?: string;
+    checklist?: { text: string; done: boolean }[];
+  },
+  isCreate = false,
+): {
+  title?: string;
+  description?: string;
+  priority?: string;
+  checklist?: ChecklistItem[];
+} {
+  const fields: {
+    title?: string;
+    description?: string;
+    priority?: string;
+    checklist?: ChecklistItem[];
+  } = {};
+  if (isCreate || body.title !== undefined) {
+    fields.title = validateTaskTitle(body.title);
+  }
+  if (body.description !== undefined) {
+    fields.description = validateTaskDescription(body.description);
+  }
+  if (body.priority !== undefined) {
+    fields.priority = validateTaskPriority(body.priority);
+  }
+  if (body.checklist !== undefined && body.checklist !== null) {
+    fields.checklist = validateTaskChecklist(body.checklist);
+  }
+  return fields;
+}
+
 /**
  * Loads a template and returns null when it does not exist or sits in a
  * project the user cannot see (admins bypass). Both cases answer 404 so
@@ -152,15 +199,17 @@ export class TaskTemplatesRoutes {
       }
       let limit: number;
       let offset: number;
+      let projectIds: string[] | undefined;
       try {
         limit = parseLimit(req.query.limit);
         offset = parseOffset(req.query.offset);
+        projectIds = parseProjectIds(req.query.projectIds);
       } catch (error) {
         return res.status(400).send({ error: (error as Error).message });
       }
       const filters: TaskTemplateListFilters = {
         projectId: req.query.projectId,
-        projectIds: parseProjectIds(req.query.projectIds),
+        projectIds,
         q: req.query.q?.trim() || undefined,
         limit,
         offset,
@@ -214,6 +263,12 @@ export class TaskTemplatesRoutes {
         return res.status(400).send({ error: "Missing: projectId" });
       if (!req.body.title)
         return res.status(400).send({ error: "Missing: title" });
+      let createFields: ReturnType<typeof validateTemplateFields>;
+      try {
+        createFields = validateTemplateFields(req.body, true);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
       const project = await ProjectsDataGet(req.body.projectId);
       if (!project || !isProjectVisible(project, userSession)) {
         return res.status(404).send({ error: "Project Not Found" });
@@ -261,10 +316,10 @@ export class TaskTemplatesRoutes {
       }
       const template = new TaskTemplate();
       template.projectId = req.body.projectId;
-      template.title = req.body.title;
-      template.description = req.body.description || "";
-      if (req.body.priority) template.priority = req.body.priority;
-      if (req.body.checklist) template.checklist = req.body.checklist;
+      template.title = createFields.title;
+      template.description = createFields.description ?? "";
+      if (createFields.priority) template.priority = createFields.priority;
+      if (createFields.checklist) template.checklist = createFields.checklist;
       if (automation.scheduleCron !== undefined)
         template.scheduleCron = automation.scheduleCron || undefined;
       if (automation.skipIfPreviousNotDone !== undefined)
@@ -309,28 +364,59 @@ export class TaskTemplatesRoutes {
       const userSession = await AuthGetUserSession(req);
       const template = await getVisibleTemplate(req.params.id, userSession);
       if (!template) return res.status(404).send({ error: "Template Not Found" });
-      if (req.body.projectId && req.body.projectId !== template.projectId) {
-        const project = await ProjectsDataGet(req.body.projectId);
-        if (!project || !isProjectVisible(project, userSession)) {
-          return res.status(404).send({ error: "Project Not Found" });
-        }
-        if (project.archived) {
-          return res.status(400).send({ error: "Project is archived" });
-        }
-        if (!hasProjectPermission(project, userSession, "update")) {
-          return res
-            .status(403)
-            .send({ error: permissionDeniedMessage("update") });
-        }
-        template.projectId = req.body.projectId;
-      }
-      const guard = await projectMutationError(
+      // Source-project guard runs before anything is mutated: a user without
+      // update permission on the source (or an archived source) cannot move
+      // the template out of the project.
+      const sourceGuard = await projectMutationError(
         template.projectId,
         userSession,
         "update",
       );
-      if (guard) {
-        return res.status(guard.status).send({ error: guard.error });
+      if (sourceGuard) {
+        return res.status(sourceGuard.status).send({ error: sourceGuard.error });
+      }
+      let fields: ReturnType<typeof validateTemplateFields>;
+      try {
+        fields = validateTemplateFields(req.body);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
+      const movingProject =
+        !!req.body.projectId && req.body.projectId !== template.projectId;
+      let targetProject: Project = null;
+      if (movingProject) {
+        targetProject = await ProjectsDataGet(req.body.projectId);
+        if (!targetProject || !isProjectVisible(targetProject, userSession)) {
+          return res.status(404).send({ error: "Project Not Found" });
+        }
+        if (targetProject.archived) {
+          return res.status(400).send({ error: "Project is archived" });
+        }
+        if (!hasProjectPermission(targetProject, userSession, "update")) {
+          return res
+            .status(403)
+            .send({ error: permissionDeniedMessage("update") });
+        }
+      }
+      // Effective project resolved once for the instanceStatus checks
+      const effectiveProject =
+        targetProject ?? (await ProjectsDataGet(template.projectId));
+      let automation: ParsedAutomation | undefined;
+      if (req.body.automation !== undefined) {
+        const parsed = parseAutomation(req.body.automation);
+        if (parsed.error) {
+          return res.status(400).send({ error: parsed.error });
+        }
+        if (
+          parsed.instanceStatus &&
+          !effectiveProject?.statuses.includes(parsed.instanceStatus)
+        ) {
+          return res.status(400).send({
+            error:
+              "Invalid: automation.instanceStatus (must be a status of the project)",
+          });
+        }
+        automation = parsed;
       }
       let assigneeIds: string[] | undefined;
       if (req.body.assignees !== undefined) {
@@ -348,54 +434,36 @@ export class TaskTemplatesRoutes {
           return res.status(400).send({ error: (error as Error).message });
         }
       }
-      if (req.body.title) template.title = req.body.title;
-      if (req.body.description !== undefined)
-        template.description = req.body.description;
-      if (req.body.priority) template.priority = req.body.priority;
-      if (req.body.checklist) template.checklist = req.body.checklist;
-      if (req.body.automation !== undefined) {
-        const parsed = parseAutomation(req.body.automation);
-        if (parsed.error) {
-          return res.status(400).send({ error: parsed.error });
-        }
-        if (parsed.instanceStatus) {
-          // template.projectId was already switched to the new project above
-          const effectiveProject = await ProjectsDataGet(template.projectId);
-          if (!effectiveProject?.statuses.includes(parsed.instanceStatus)) {
-            return res.status(400).send({
-              error:
-                "Invalid: automation.instanceStatus (must be a status of the project)",
-            });
-          }
-        }
-        if (parsed.scheduleCron !== undefined)
-          template.scheduleCron = parsed.scheduleCron || undefined;
-        if (parsed.skipIfPreviousNotDone !== undefined)
-          template.skipIfPreviousNotDone = parsed.skipIfPreviousNotDone;
-        if (parsed.addDateToTitle !== undefined)
-          template.addDateToTitle = parsed.addDateToTitle;
-        if (parsed.instanceStatus !== undefined)
-          template.instanceStatus = parsed.instanceStatus || undefined;
+      if (movingProject) template.projectId = req.body.projectId;
+      if (fields.title !== undefined) template.title = fields.title;
+      if (fields.description !== undefined) {
+        template.description = fields.description;
+      }
+      if (fields.priority !== undefined) template.priority = fields.priority;
+      if (fields.checklist !== undefined) template.checklist = fields.checklist;
+      if (automation) {
+        if (automation.scheduleCron !== undefined)
+          template.scheduleCron = automation.scheduleCron || undefined;
+        if (automation.skipIfPreviousNotDone !== undefined)
+          template.skipIfPreviousNotDone = automation.skipIfPreviousNotDone;
+        if (automation.addDateToTitle !== undefined)
+          template.addDateToTitle = automation.addDateToTitle;
+        if (automation.instanceStatus !== undefined)
+          template.instanceStatus = automation.instanceStatus || undefined;
       }
       // Clear an initial status the (possibly new) project does not have:
       // instance creation would silently fall back to the project's first
       // status, so the stored value must not outlive its project
-      if (template.instanceStatus) {
-        const effectiveProject = await ProjectsDataGet(template.projectId);
-        if (!effectiveProject?.statuses.includes(template.instanceStatus)) {
-          template.instanceStatus = undefined;
-        }
+      if (
+        template.instanceStatus &&
+        !effectiveProject?.statuses.includes(template.instanceStatus)
+      ) {
+        template.instanceStatus = undefined;
       }
       if (assigneeIds)
         template.assignees = assigneeIds.map((userId) => ({ userId }));
       if (labels) template.labels = labels;
-      await TaskTemplatesUpdate(template);
-      if (assigneeIds) {
-        await replaceTemplateAssignees(template.id, assigneeIds);
-      }
-      if (labels) {
-        await replaceTemplateLabels(template.id, labels);
-      }
+      await TaskTemplatesReplace(template, assigneeIds, labels);
       TaskTemplatesSchedulerRefresh(template.id);
       return res.status(201).send(template.toTransportJson());
     });
@@ -410,9 +478,13 @@ export class TaskTemplatesRoutes {
       const userSession = await AuthGetUserSession(req);
       const template = await getVisibleTemplate(req.params.id, userSession);
       if (!template) return res.status(404).send({ error: "Template Not Found" });
-      const project = await ProjectsDataGet(template.projectId);
-      if (!hasProjectPermission(project, userSession, "all")) {
-        return res.status(403).send({ error: permissionDeniedMessage("all") });
+      const guard = await projectMutationError(
+        template.projectId,
+        userSession,
+        "all",
+      );
+      if (guard) {
+        return res.status(guard.status).send({ error: guard.error });
       }
       await TaskTemplatesDelete(req.params.id);
       TaskTemplatesSchedulerRefresh(req.params.id);
@@ -468,14 +540,18 @@ export class TaskTemplatesRoutes {
       if (guard) {
         return res.status(guard.status).send({ error: guard.error });
       }
-      if (!req.body.text)
-        return res.status(400).send({ error: "Missing: text" });
+      let text: string;
+      try {
+        text = validateCommentText(req.body?.text);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
       const user = await UsersDataGet(userSession.userId);
       const comment = {
         id: uuidv4(),
         userId: userSession.userId,
         userName: user?.name,
-        text: req.body.text,
+        text,
         dateCreated: new Date().toISOString(),
       };
       await addTemplateComment(req.params.id, comment);
@@ -549,9 +625,13 @@ export class TaskTemplatesRoutes {
         ) {
           return res.status(403).send({ error: "Access Denied" });
         }
-        if (!req.body.text)
-          return res.status(400).send({ error: "Missing: text" });
-        await updateTemplateComment(req.params.commentId, req.body.text);
+        let text: string;
+        try {
+          text = validateCommentText(req.body?.text);
+        } catch (error) {
+          return res.status(400).send({ error: (error as Error).message });
+        }
+        await updateTemplateComment(req.params.commentId, text);
         const updated = await getTemplateComment(req.params.commentId, req.params.id);
         return res.status(200).send(updated);
       },
@@ -654,28 +734,7 @@ export class TaskTemplatesRoutes {
       // SVG can carry scripts: serving it inline would run them on the app
       // origin (stored XSS), so it is always served as a download
       if (req.query.inline === "true" && ext !== ".svg") {
-        const mimeTypes: Record<string, string> = {
-          ".jpg": "image/jpeg",
-          ".jpeg": "image/jpeg",
-          ".png": "image/png",
-          ".gif": "image/gif",
-          ".webp": "image/webp",
-          ".bmp": "image/bmp",
-          ".ico": "image/x-icon",
-          ".avif": "image/avif",
-          ".pdf": "application/pdf",
-          // Audio (voice message recordings and other audio attachments)
-          ".mp3": "audio/mpeg",
-          ".wav": "audio/wav",
-          ".ogg": "audio/ogg",
-          ".oga": "audio/ogg",
-          ".opus": "audio/opus",
-          ".m4a": "audio/mp4",
-          ".aac": "audio/aac",
-          ".flac": "audio/flac",
-          ".webm": "audio/webm",
-        };
-        res.type(mimeTypes[ext] || "application/octet-stream");
+        res.type(getInlineAttachmentMimeType(ext));
         res.header(
           "Content-Disposition",
           buildContentDisposition("inline", attachment.fileName),

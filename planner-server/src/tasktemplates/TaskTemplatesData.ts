@@ -2,11 +2,11 @@ import { TaskTemplate, TaskTemplateComment } from "../model/TaskTemplate";
 import {
   DbUtilsExecSQL,
   DbUtilsQuerySQL,
+  DbUtilsQuerySQLIn,
   DbUtilsGetType,
   DbUtilsTransaction,
 } from "../utils/DbUtils";
 import { visibleProjectsCondition } from "../projects/ProjectVisibility";
-import { buildInPlaceholders } from "../tasks/TasksData";
 import { removeFilesQuietly } from "../utils/FileUtils";
 
 export async function TaskTemplatesGet(id: string): Promise<TaskTemplate> {
@@ -141,6 +141,26 @@ export async function TaskTemplatesUpdate(
     template.dateUpdated,
     template.id,
   ]);
+}
+
+/**
+ * Persists a template update and, when provided, its assignees/labels in one
+ * transaction: a failure leaves the previous row, assignees and labels intact.
+ */
+export async function TaskTemplatesReplace(
+  template: TaskTemplate,
+  assignees?: string[],
+  labels?: string[],
+): Promise<void> {
+  await DbUtilsTransaction(async () => {
+    await TaskTemplatesUpdate(template);
+    if (assignees !== undefined) {
+      await replaceTemplateAssignees(template.id, assignees);
+    }
+    if (labels !== undefined) {
+      await replaceTemplateLabels(template.id, labels);
+    }
+  });
 }
 
 export async function TaskTemplatesDelete(id: string): Promise<void> {
@@ -411,40 +431,18 @@ async function enrichTemplates(
     return templates;
   }
   const dbType = DbUtilsGetType();
-  const placeholders = buildInPlaceholders(templates.length);
   const ids = templates.map((t) => t.id);
   const byId = new Map(templates.map((t) => [t.id, t]));
 
   const [assigneeRows, commentRows, attachmentRows, labelRows] =
     await Promise.all([
-      DbUtilsQuerySQL(
-        SQL_QUERIES.GET_ASSIGNEES_BY_TEMPLATE_IDS[dbType].replace(
-          ":ids",
-          placeholders,
-        ),
+      DbUtilsQuerySQLIn(SQL_QUERIES.GET_ASSIGNEES_BY_TEMPLATE_IDS[dbType], ids),
+      DbUtilsQuerySQLIn(SQL_QUERIES.GET_COMMENTS_BY_TEMPLATE_IDS[dbType], ids),
+      DbUtilsQuerySQLIn(
+        SQL_QUERIES.GET_ATTACHMENTS_BY_TEMPLATE_IDS[dbType],
         ids,
       ),
-      DbUtilsQuerySQL(
-        SQL_QUERIES.GET_COMMENTS_BY_TEMPLATE_IDS[dbType].replace(
-          ":ids",
-          placeholders,
-        ),
-        ids,
-      ),
-      DbUtilsQuerySQL(
-        SQL_QUERIES.GET_ATTACHMENTS_BY_TEMPLATE_IDS[dbType].replace(
-          ":ids",
-          placeholders,
-        ),
-        ids,
-      ),
-      DbUtilsQuerySQL(
-        SQL_QUERIES.GET_LABELS_BY_TEMPLATE_IDS[dbType].replace(
-          ":ids",
-          placeholders,
-        ),
-        ids,
-      ),
+      DbUtilsQuerySQLIn(SQL_QUERIES.GET_LABELS_BY_TEMPLATE_IDS[dbType], ids),
     ]);
 
   for (const row of assigneeRows) {
@@ -480,14 +478,8 @@ async function enrichTemplates(
 async function getAttachments(
   templateIds: string[],
 ): Promise<{ filePath: string }[]> {
-  if (templateIds.length === 0) {
-    return [];
-  }
-  const rows = await DbUtilsQuerySQL(
-    SQL_QUERIES.GET_ATTACHMENTS_BY_TEMPLATE_IDS[DbUtilsGetType()].replace(
-      ":ids",
-      buildInPlaceholders(templateIds.length),
-    ),
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_ATTACHMENTS_BY_TEMPLATE_IDS[DbUtilsGetType()],
     templateIds,
   );
   return rows.map((r) => ({ filePath: r.filePath }));
@@ -600,9 +592,9 @@ const SQL_QUERIES = {
   },
   INSERT_LABEL: {
     postgres:
-      'INSERT INTO task_template_labels ("id", "templateId", "name") VALUES ($1, $2, $3)',
+      'INSERT INTO task_template_labels ("id", "templateId", "name") VALUES ($1, $2, $3) ON CONFLICT ("templateId", "name") DO NOTHING',
     sqlite:
-      "INSERT INTO task_template_labels (id, templateId, name) VALUES (?, ?, ?)",
+      "INSERT INTO task_template_labels (id, templateId, name) VALUES (?, ?, ?) ON CONFLICT (templateId, name) DO NOTHING",
   },
   GET_LABELS_BY_TEMPLATE_IDS: {
     postgres: 'SELECT * FROM task_template_labels WHERE "templateId" IN (:ids)',

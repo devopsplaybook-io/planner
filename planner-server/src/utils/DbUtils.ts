@@ -215,6 +215,34 @@ export function DbUtilsQuerySQL(
   }
 }
 
+/** IN (...) placeholder list for a batch of ids ("?" style). */
+export function buildInPlaceholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+/**
+ * Runs a query template containing ":ids" once per chunk of `items` (at most
+ * `chunkSize` values per statement) and concatenates the resulting rows.
+ * Returns [] for an empty list; the first failing chunk propagates.
+ */
+export async function DbUtilsQuerySQLIn(
+  sqlTemplate: string,
+  items: unknown[],
+  chunkSize = 500,
+): Promise<any[]> {
+  if (items.length === 0) {
+    return [];
+  }
+  const size = Math.max(1, chunkSize);
+  const rows: any[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    const chunk = items.slice(i, i + size);
+    const sql = sqlTemplate.replace(":ids", buildInPlaceholders(chunk.length));
+    rows.push(...(await DbUtilsQuerySQL(sql, chunk)));
+  }
+  return rows;
+}
+
 export function DbUtilsGetType(): "sqlite" | "postgres" {
   return databaseType;
 }

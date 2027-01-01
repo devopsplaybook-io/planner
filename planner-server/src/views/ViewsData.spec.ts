@@ -5,6 +5,8 @@ jest.mock("../utils/DbUtils", () => ({
   DbUtilsQuerySQL: jest.fn(async () => []),
   DbUtilsExecSQL: jest.fn(async () => undefined),
   DbUtilsGetType: jest.fn(() => "sqlite"),
+  buildInPlaceholders: (count: number) =>
+    Array.from({ length: count }, () => "?").join(", "),
 }));
 
 const mockQuery = DbUtilsQuerySQL as jest.Mock;

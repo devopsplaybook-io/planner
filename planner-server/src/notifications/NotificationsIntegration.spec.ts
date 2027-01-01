@@ -8,6 +8,7 @@ import {
   DbUtilsClose,
   DbUtilsExecSQL,
   DbUtilsInit,
+  DbUtilsQuerySQL,
 } from "../utils/DbUtils";
 import { RunMigrations } from "../DbMigrations";
 import { UsersDataSetNotificationDigest } from "../users/UsersData";
@@ -36,6 +37,7 @@ jest.mock("web-push", () => ({
 
 jest.mock("node-cron", () => ({
   schedule: jest.fn(),
+  validate: jest.fn(() => true),
 }));
 
 // Sends resolve their endpoint hostname first: keep the fixture subscriptions
@@ -298,6 +300,94 @@ describe("due date reminders (integration)", () => {
     await NotificationsCheckAndSend(day1);
 
     expect(callsTo("u-done")).toHaveLength(0);
+  });
+
+  it("should record one claim row per (task, due date, kind, user, channel)", async () => {
+    await insertUser("u-claim-a");
+    await insertUser("u-claim-b");
+    await insertUser("u-claim-nosub");
+    await insertProject("p-claim");
+    await insertTask("t-claim", "p-claim", today);
+    await insertAssignee("t-claim", "u-claim-a");
+    await insertAssignee("t-claim", "u-claim-b");
+    await insertAssignee("t-claim", "u-claim-nosub");
+    await insertSubscription("u-claim-a");
+    await insertSubscription("u-claim-b");
+
+    await NotificationsCheckAndSend(day1);
+
+    const rows = await DbUtilsQuerySQL(
+      "SELECT taskId, dueDate, kind, userId, channel FROM push_notifications_log WHERE taskId = ? ORDER BY userId",
+      ["t-claim"],
+    );
+    expect(rows).toEqual([
+      {
+        taskId: "t-claim",
+        dueDate: today,
+        kind: "day-of",
+        userId: "u-claim-a",
+        channel: "push",
+      },
+      {
+        taskId: "t-claim",
+        dueDate: today,
+        kind: "day-of",
+        userId: "u-claim-b",
+        channel: "push",
+      },
+    ]);
+  });
+
+  it("should release a claim on a transient failure and succeed on the next run", async () => {
+    await insertUser("u-retry");
+    await insertProject("p-retry");
+    await insertTask("t-retry", "p-retry", today);
+    await insertAssignee("t-retry", "u-retry");
+    await insertSubscription("u-retry");
+    sendNotificationMock.mockRejectedValueOnce(
+      Object.assign(new Error("server error"), { statusCode: 500 }),
+    );
+
+    await NotificationsCheckAndSend(day1);
+    expect(callsTo("u-retry")).toHaveLength(1);
+    expect(
+      await DbUtilsQuerySQL(
+        "SELECT * FROM push_notifications_log WHERE taskId = ?",
+        ["t-retry"],
+      ),
+    ).toHaveLength(0);
+
+    await NotificationsCheckAndSend(day1);
+    expect(callsTo("u-retry")).toHaveLength(2);
+    const rows = await DbUtilsQuerySQL(
+      "SELECT userId, channel FROM push_notifications_log WHERE taskId = ?",
+      ["t-retry"],
+    );
+    expect(rows).toEqual([{ userId: "u-retry", channel: "push" }]);
+  });
+
+  it("should prune log rows older than the retention window", async () => {
+    await DbUtilsExecSQL(
+      "INSERT INTO push_notifications_log (taskId, dueDate, kind, userId, channel, dateSent) VALUES (?,?,?,?,?,?)",
+      ["t-old-log", today, "day-of", "u-x", "push", "2020-01-01T00:00:00.000Z"],
+    );
+    await DbUtilsExecSQL(
+      "INSERT INTO push_notifications_log (taskId, dueDate, kind, userId, channel, dateSent) VALUES (?,?,?,?,?,?)",
+      ["t-recent-log", today, "day-of", "u-x", "push", day1.toISOString()],
+    );
+
+    await NotificationsCheckAndSend(day1);
+
+    const oldRows = await DbUtilsQuerySQL(
+      "SELECT taskId FROM push_notifications_log WHERE taskId = ?",
+      ["t-old-log"],
+    );
+    expect(oldRows).toHaveLength(0);
+    const recentRows = await DbUtilsQuerySQL(
+      "SELECT taskId FROM push_notifications_log WHERE taskId = ?",
+      ["t-recent-log"],
+    );
+    expect(recentRows).toHaveLength(1);
   });
 
   it("should not remind for a task due after the reminder window", async () => {

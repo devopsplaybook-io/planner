@@ -4,9 +4,9 @@ import {
   DbUtilsQuerySQL,
   DbUtilsGetType,
   DbUtilsTransaction,
+  DbUtilsQuerySQLIn,
 } from "../utils/DbUtils";
 import { visibleProjectsCondition } from "../projects/ProjectVisibility";
-import { buildInPlaceholders } from "../tasks/TasksData";
 import { removeFilesQuietly } from "../utils/FileUtils";
 
 export async function NotesDataGet(id: string): Promise<Note> {
@@ -311,32 +311,16 @@ async function enrichNotes(
     return notes;
   }
   const dbType = DbUtilsGetType();
-  const placeholders = buildInPlaceholders(notes.length);
   const ids = notes.map((n) => n.id);
   const byId = new Map(notes.map((n) => [n.id, n]));
 
   const [commentRows, attachmentRows, labelRows] = await Promise.all([
-    DbUtilsQuerySQL(
-      SQL_QUERIES.GET_NOTE_COMMENTS_BY_NOTE_IDS[dbType].replace(
-        ":ids",
-        placeholders,
-      ),
+    DbUtilsQuerySQLIn(SQL_QUERIES.GET_NOTE_COMMENTS_BY_NOTE_IDS[dbType], ids),
+    DbUtilsQuerySQLIn(
+      SQL_QUERIES.GET_NOTE_ATTACHMENTS_BY_NOTE_IDS[dbType],
       ids,
     ),
-    DbUtilsQuerySQL(
-      SQL_QUERIES.GET_NOTE_ATTACHMENTS_BY_NOTE_IDS[dbType].replace(
-        ":ids",
-        placeholders,
-      ),
-      ids,
-    ),
-    DbUtilsQuerySQL(
-      SQL_QUERIES.GET_NOTE_LABELS_BY_NOTE_IDS[dbType].replace(
-        ":ids",
-        placeholders,
-      ),
-      ids,
-    ),
+    DbUtilsQuerySQLIn(SQL_QUERIES.GET_NOTE_LABELS_BY_NOTE_IDS[dbType], ids),
   ]);
 
   for (const row of commentRows) {
@@ -369,11 +353,8 @@ async function getAttachments(
   if (noteIds.length === 0) {
     return [];
   }
-  const rows = await DbUtilsQuerySQL(
-    SQL_QUERIES.GET_NOTE_ATTACHMENTS_BY_NOTE_IDS[DbUtilsGetType()].replace(
-      ":ids",
-      buildInPlaceholders(noteIds.length),
-    ),
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_NOTE_ATTACHMENTS_BY_NOTE_IDS[DbUtilsGetType()],
     noteIds,
   );
   return rows.map((r) => ({ filePath: r.filePath }));
@@ -462,8 +443,9 @@ const SQL_QUERIES = {
   },
   INSERT_NOTE_LABEL: {
     postgres:
-      'INSERT INTO note_labels ("id", "noteId", "name") VALUES ($1, $2, $3)',
-    sqlite: "INSERT INTO note_labels (id, noteId, name) VALUES (?, ?, ?)",
+      'INSERT INTO note_labels ("id", "noteId", "name") VALUES ($1, $2, $3) ON CONFLICT ("noteId", "name") DO NOTHING',
+    sqlite:
+      "INSERT INTO note_labels (id, noteId, name) VALUES (?, ?, ?) ON CONFLICT (noteId, name) DO NOTHING",
   },
   GET_NOTE_LABELS_BY_NOTE_IDS: {
     postgres: 'SELECT * FROM note_labels WHERE "noteId" IN (:ids)',

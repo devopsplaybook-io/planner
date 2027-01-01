@@ -142,6 +142,14 @@ describe("RunMigrations (fresh database)", () => {
     expect(indexes).toContain("idx_task_template_runs_templateId");
     expect(indexes).toContain("idx_users_name");
     expect(indexes).toContain("idx_settings_category");
+    expect(indexes).toContain("idx_note_labels_noteId_name");
+    expect(indexes).toContain("idx_task_template_labels_templateId_name");
+    expect(indexes).toContain("idx_tasks_dateCreated");
+    expect(indexes).toContain("idx_tasks_projectId_dateCreated");
+    expect(indexes).toContain("idx_notes_dateCreated");
+    expect(indexes).toContain("idx_notes_projectId_dateCreated");
+    expect(indexes).toContain("idx_task_templates_dateCreated");
+    expect(indexes).toContain("idx_task_templates_projectId_dateCreated");
   });
 
   it("should enable foreign key enforcement and WAL mode", async () => {

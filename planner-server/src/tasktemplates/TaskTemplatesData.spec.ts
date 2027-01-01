@@ -7,12 +7,26 @@ import {
 import { DbUtilsExecSQL, DbUtilsQuerySQL } from "../utils/DbUtils";
 import { TaskTemplate } from "../model/TaskTemplate";
 
-jest.mock("../utils/DbUtils", () => ({
-  DbUtilsExecSQL: jest.fn(),
-  DbUtilsQuerySQL: jest.fn(async () => []),
-  DbUtilsGetType: jest.fn(() => "sqlite"),
-  DbUtilsTransaction: jest.fn(async (fn: () => Promise<void>) => fn()),
-}));
+jest.mock("../utils/DbUtils", () => {
+  const query = jest.fn(async (_sql?: string, _params?: unknown[]) => [] as unknown[]);
+  const queryIn = jest.fn(async (template: string, items: unknown[], chunkSize = 500) => {
+    if (items.length === 0) return [];
+    const rows: unknown[] = [];
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize);
+      const sql = template.replace(":ids", chunk.map(() => "?").join(", "));
+      rows.push(...(await query(sql, chunk)));
+    }
+    return rows;
+  });
+  return {
+    DbUtilsExecSQL: jest.fn(),
+    DbUtilsQuerySQL: query,
+    DbUtilsQuerySQLIn: queryIn,
+    DbUtilsGetType: jest.fn(() => "sqlite"),
+    DbUtilsTransaction: jest.fn(async (fn: () => Promise<void>) => fn()),
+  };
+});
 
 describe("buildListTemplatesQuery", () => {
   it("should build an unfiltered query for sqlite", () => {

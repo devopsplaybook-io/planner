@@ -9,8 +9,9 @@ import {
   DbUtilsQuerySQL,
   DbUtilsGetType,
   DbUtilsTransaction,
+  DbUtilsQuerySQLIn,
+  buildInPlaceholders,
 } from "../utils/DbUtils";
-import { buildInPlaceholders } from "../tasks/TasksData";
 import { removeFilesQuietly } from "../utils/FileUtils";
 
 export async function ProjectsDataGet(id: string): Promise<Project> {
@@ -47,20 +48,86 @@ export async function ProjectsDataList(userId?: string): Promise<Project[]> {
   return projects;
 }
 
-export async function ProjectsDataAdd(project: Project): Promise<void> {
-  await DbUtilsExecSQL(SQL_QUERIES.INSERT_PROJECT[DbUtilsGetType()], [
-    project.id,
-    project.name,
-    project.description,
-    project.isDefault ? 1 : 0,
-    project.archived ? 1 : 0,
-    project.visibility,
-    JSON.stringify(project.statuses),
-    project.dateCreated,
-  ]);
-  for (const entry of project.userAccess) {
-    await addProjectUser(project.id, entry.userId, entry.permission);
+export async function ProjectsDataListByIds(ids: string[]): Promise<Project[]> {
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_PROJECTS_BY_IDS[DbUtilsGetType()],
+    ids,
+  );
+  const projects = rows.map((row) => Project.fromJson(row));
+  const usersByProject = await getProjectUsersForProjects(
+    projects.map((p) => p.id),
+  );
+  for (const project of projects) {
+    project.userAccess = usersByProject.get(project.id) || [];
   }
+  return projects;
+}
+
+export async function ProjectsDataAdd(project: Project): Promise<void> {
+  await DbUtilsTransaction(async () => {
+    await DbUtilsExecSQL(SQL_QUERIES.INSERT_PROJECT[DbUtilsGetType()], [
+      project.id,
+      project.name,
+      project.description,
+      project.isDefault ? 1 : 0,
+      project.archived ? 1 : 0,
+      project.visibility,
+      JSON.stringify(project.statuses),
+      project.dateCreated,
+    ]);
+    for (const entry of project.userAccess) {
+      await addProjectUser(project.id, entry.userId, entry.permission);
+    }
+  });
+}
+
+export async function ProjectsDataUpdateName(
+  id: string,
+  name: string,
+): Promise<void> {
+  await DbUtilsExecSQL(SQL_QUERIES.UPDATE_PROJECT_NAME[DbUtilsGetType()], [
+    name,
+    id,
+  ]);
+}
+
+/**
+ * Resets tasks whose status was removed from the project's status selection
+ * to the project's first status, bumping dateUpdated like a regular change.
+ */
+export async function ProjectsDataResetRemovedStatuses(
+  projectId: string,
+  statuses: string[],
+): Promise<void> {
+  if (statuses.length === 0) {
+    return;
+  }
+  const dbType = DbUtilsGetType();
+  await DbUtilsExecSQL(
+    SQL_QUERIES.RESET_REMOVED_TASK_STATUSES[dbType].replace(
+      ":statuses",
+      buildInPlaceholders(statuses.length),
+    ),
+    [statuses[0], new Date().toISOString(), projectId, ...statuses],
+  );
+}
+
+/** Clears template initial statuses that are no longer in the project. */
+export async function ProjectsDataClearInvalidTemplateStatuses(
+  projectId: string,
+  statuses: string[],
+): Promise<void> {
+  if (statuses.length === 0) {
+    return;
+  }
+  const dbType = DbUtilsGetType();
+  await DbUtilsExecSQL(
+    SQL_QUERIES.CLEAR_INVALID_TEMPLATE_STATUSES[dbType].replace(
+      ":statuses",
+      buildInPlaceholders(statuses.length),
+    ),
+    [projectId, ...statuses],
+  );
 }
 
 /**
@@ -128,11 +195,8 @@ async function getProjectUsersForProjects(
   if (projectIds.length === 0) {
     return usersByProject;
   }
-  const rows = await DbUtilsQuerySQL(
-    SQL_QUERIES.GET_PROJECT_USERS_BY_PROJECT_IDS[DbUtilsGetType()].replace(
-      ":ids",
-      buildInPlaceholders(projectIds.length),
-    ),
+  const rows = await DbUtilsQuerySQLIn(
+    SQL_QUERIES.GET_PROJECT_USERS_BY_PROJECT_IDS[DbUtilsGetType()],
     projectIds,
   );
   for (const row of rows) {
@@ -338,6 +402,26 @@ const SQL_QUERIES = {
       'UPDATE projects SET "name" = $1, "description" = $2, "isDefault" = $3, "archived" = $4, "visibility" = $5, "statuses" = $6 WHERE "id" = $7',
     sqlite:
       "UPDATE projects SET name = ?, description = ?, isDefault = ?, archived = ?, visibility = ?, statuses = ? WHERE id = ?",
+  },
+  UPDATE_PROJECT_NAME: {
+    postgres: 'UPDATE projects SET "name" = $1 WHERE "id" = $2',
+    sqlite: "UPDATE projects SET name = ? WHERE id = ?",
+  },
+  GET_PROJECTS_BY_IDS: {
+    postgres: 'SELECT * FROM projects WHERE "id" IN (:ids)',
+    sqlite: "SELECT * FROM projects WHERE id IN (:ids)",
+  },
+  RESET_REMOVED_TASK_STATUSES: {
+    postgres:
+      'UPDATE tasks SET "status" = $1, "dateUpdated" = $2 WHERE "projectId" = $3 AND "status" NOT IN (:statuses)',
+    sqlite:
+      "UPDATE tasks SET status = ?, dateUpdated = ? WHERE projectId = ? AND status NOT IN (:statuses)",
+  },
+  CLEAR_INVALID_TEMPLATE_STATUSES: {
+    postgres:
+      'UPDATE task_templates SET "instanceStatus" = NULL WHERE "projectId" = $1 AND "instanceStatus" IS NOT NULL AND "instanceStatus" NOT IN (:statuses)',
+    sqlite:
+      "UPDATE task_templates SET instanceStatus = NULL WHERE projectId = ? AND instanceStatus IS NOT NULL AND instanceStatus NOT IN (:statuses)",
   },
   COUNT_OPEN_TASKS: {
     postgres:

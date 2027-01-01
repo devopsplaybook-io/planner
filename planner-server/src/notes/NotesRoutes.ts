@@ -15,8 +15,12 @@ import {
   parseLimit,
   parseOffset,
   parseProjectIds,
+  validateCommentText,
   validateLabelList,
-} from "../tasks/TasksRoutes";
+  validateNoteDescription,
+  validateNoteTitle,
+} from "../utils/Validation";
+import { getInlineAttachmentMimeType } from "../utils/AttachmentMime";
 import {
   NotesDataAdd,
   NotesDataDelete,
@@ -76,15 +80,17 @@ export class NotesRoutes {
       }
       let limit: number;
       let offset: number;
+      let projectIds: string[] | undefined;
       try {
         limit = parseLimit(req.query.limit);
         offset = parseOffset(req.query.offset);
+        projectIds = parseProjectIds(req.query.projectIds);
       } catch (error) {
         return res.status(400).send({ error: (error as Error).message });
       }
       const filters: NoteListFilters = {
         projectId: req.query.projectId,
-        projectIds: parseProjectIds(req.query.projectIds),
+        projectIds,
         q: req.query.q?.trim() || undefined,
         limit,
         offset,
@@ -125,10 +131,16 @@ export class NotesRoutes {
         return;
       }
       const userSession = await AuthGetUserSession(req);
-      if (!req.body.projectId)
+      if (!req.body?.projectId)
         return res.status(400).send({ error: "Missing: projectId" });
-      if (!req.body.title)
-        return res.status(400).send({ error: "Missing: title" });
+      let title: string;
+      let description: string;
+      try {
+        title = validateNoteTitle(req.body?.title);
+        description = validateNoteDescription(req.body?.description);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
       const project = await ProjectsDataGet(req.body.projectId);
       if (!project || !isProjectVisible(project, userSession)) {
         return res.status(404).send({ error: "Project Not Found" });
@@ -153,8 +165,8 @@ export class NotesRoutes {
 
       const note = new Note();
       note.projectId = req.body.projectId;
-      note.title = req.body.title;
-      note.description = req.body.description || "";
+      note.title = title;
+      note.description = description;
       if (labels) note.labels = labels;
       await NotesDataAdd(note);
       return res.status(201).send(note.toTransportJson());
@@ -182,9 +194,20 @@ export class NotesRoutes {
       if (guard) {
         return res.status(guard.status).send({ error: guard.error });
       }
-      if (req.body.title) note.title = req.body.title;
-      if (req.body.description !== undefined)
-        note.description = req.body.description;
+      if (req.body?.title !== undefined) {
+        try {
+          note.title = validateNoteTitle(req.body.title);
+        } catch (error) {
+          return res.status(400).send({ error: (error as Error).message });
+        }
+      }
+      if (req.body?.description !== undefined) {
+        try {
+          note.description = validateNoteDescription(req.body.description);
+        } catch (error) {
+          return res.status(400).send({ error: (error as Error).message });
+        }
+      }
       if (req.body.projectId && req.body.projectId !== note.projectId) {
         const project = await ProjectsDataGet(req.body.projectId);
         if (!project || !isProjectVisible(project, userSession)) {
@@ -242,12 +265,16 @@ export class NotesRoutes {
       if (guard) {
         return res.status(guard.status).send({ error: guard.error });
       }
-      if (!req.body.text)
-        return res.status(400).send({ error: "Missing: text" });
+      let text: string;
+      try {
+        text = validateCommentText(req.body?.text);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
       const comment = {
         id: uuidv4(),
         userId: userSession.userId,
-        text: req.body.text,
+        text,
         dateCreated: new Date().toISOString(),
       };
       await addNoteComment(req.params.id, comment);
@@ -311,9 +338,13 @@ export class NotesRoutes {
       if (comment.userId !== userSession.userId && userSession.role !== "admin") {
         return res.status(403).send({ error: "Access Denied" });
       }
-      if (!req.body.text)
-        return res.status(400).send({ error: "Missing: text" });
-      await updateNoteComment(req.params.commentId, req.body.text);
+      let text: string;
+      try {
+        text = validateCommentText(req.body?.text);
+      } catch (error) {
+        return res.status(400).send({ error: (error as Error).message });
+      }
+      await updateNoteComment(req.params.commentId, text);
       const updated = await getNoteComment(req.params.commentId, req.params.id);
       return res.status(200).send(updated);
     });
@@ -444,18 +475,7 @@ export class NotesRoutes {
       // SVG can carry scripts: serving it inline would run them on the app
       // origin (stored XSS), so it is always served as a download
       if (req.query.inline === "true" && ext !== ".svg") {
-        const mimeTypes: Record<string, string> = {
-          ".jpg": "image/jpeg",
-          ".jpeg": "image/jpeg",
-          ".png": "image/png",
-          ".gif": "image/gif",
-          ".webp": "image/webp",
-          ".bmp": "image/bmp",
-          ".ico": "image/x-icon",
-          ".avif": "image/avif",
-          ".pdf": "application/pdf",
-        };
-        res.type(mimeTypes[ext] || "application/octet-stream");
+        res.type(getInlineAttachmentMimeType(ext));
         res.header(
           "Content-Disposition",
           buildContentDisposition("inline", attachment.fileName),

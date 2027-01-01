@@ -2,6 +2,7 @@ import {
   DbUtilsExecSQL,
   DbUtilsGetType,
   DbUtilsQuerySQL,
+  DbUtilsQuerySQLIn,
 } from "../utils/DbUtils";
 
 export interface PushSubscriptionKeys {
@@ -88,44 +89,90 @@ export async function NotificationsDataListSubscriptionsByUser(
     `SELECT ${col("userId")} AS "userId", ${col("endpoint")} AS "endpoint", ${col("keys")} AS "keys", ${col("dateCreated")} AS "dateCreated" FROM push_subscriptions WHERE ${col("userId")} = ?`,
     [userId],
   );
-  const subscriptions: PushSubscriptionRecord[] = [];
+  return rows.map(toSubscriptionRecord);
+}
+
+/** Subscriptions of several users in one chunked query, grouped per user. */
+export async function NotificationsDataListSubscriptionsByUsers(
+  userIds: string[],
+): Promise<Map<string, PushSubscriptionRecord[]>> {
+  const byUser = new Map<string, PushSubscriptionRecord[]>();
+  const rows = await DbUtilsQuerySQLIn(
+    `SELECT ${col("userId")} AS "userId", ${col("endpoint")} AS "endpoint", ${col("keys")} AS "keys", ${col("dateCreated")} AS "dateCreated" FROM push_subscriptions WHERE ${col("userId")} IN (:ids)`,
+    userIds,
+  );
   for (const row of rows) {
-    subscriptions.push({
-      userId: row.userId as string,
-      endpoint: row.endpoint as string,
-      keys:
-        typeof row.keys === "string"
-          ? JSON.parse(row.keys)
-          : (row.keys as PushSubscriptionKeys),
-      dateCreated: row.dateCreated as string,
-    });
+    const record = toSubscriptionRecord(row);
+    const list = byUser.get(record.userId) ?? [];
+    list.push(record);
+    byUser.set(record.userId, list);
   }
-  return subscriptions;
+  return byUser;
+}
+
+function toSubscriptionRecord(
+  row: Record<string, unknown>,
+): PushSubscriptionRecord {
+  return {
+    userId: row.userId as string,
+    endpoint: row.endpoint as string,
+    keys:
+      typeof row.keys === "string"
+        ? JSON.parse(row.keys)
+        : (row.keys as PushSubscriptionKeys),
+    dateCreated: row.dateCreated as string,
+  };
 }
 
 /**
- * Records that a notification was sent for a task/due date/kind.
- * Returns true if the entry was created by this call (first sender wins),
- * false if it already existed (notification already sent).
+ * Records that a notification was sent for a task/due date/kind to one
+ * recipient over one channel. Returns true if the entry was created by this
+ * call (first sender wins), false if it already existed.
  */
 export async function NotificationsDataLogSent(
   taskId: string,
   dueDate: string,
   kind: string,
+  userId: string,
+  channel: string,
 ): Promise<boolean> {
   let changes: number;
   if (DbUtilsGetType() === "postgres") {
     changes = await DbUtilsExecSQL(
-      `INSERT INTO push_notifications_log ("taskId", "dueDate", "kind", "dateSent") VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-      [taskId, dueDate, kind, new Date().toISOString()],
+      `INSERT INTO push_notifications_log ("taskId", "dueDate", "kind", "userId", "channel", "dateSent") VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      [taskId, dueDate, kind, userId, channel, new Date().toISOString()],
     );
   } else {
     changes = await DbUtilsExecSQL(
-      "INSERT OR IGNORE INTO push_notifications_log (taskId, dueDate, kind, dateSent) VALUES (?, ?, ?, ?)",
-      [taskId, dueDate, kind, new Date().toISOString()],
+      "INSERT OR IGNORE INTO push_notifications_log (taskId, dueDate, kind, userId, channel, dateSent) VALUES (?, ?, ?, ?, ?, ?)",
+      [taskId, dueDate, kind, userId, channel, new Date().toISOString()],
     );
   }
   return changes > 0;
+}
+
+/** Releases a claim so a later run retries the delivery. */
+export async function NotificationsDataReleaseSent(
+  taskId: string,
+  dueDate: string,
+  kind: string,
+  userId: string,
+  channel: string,
+): Promise<void> {
+  await DbUtilsExecSQL(
+    `DELETE FROM push_notifications_log WHERE ${col("taskId")} = ? AND ${col("dueDate")} = ? AND ${col("kind")} = ? AND ${col("userId")} = ? AND ${col("channel")} = ?`,
+    [taskId, dueDate, kind, userId, channel],
+  );
+}
+
+/** Removes log rows sent before the given ISO timestamp; returns the count. */
+export async function NotificationsDataPruneLog(
+  olderThanIso: string,
+): Promise<number> {
+  return DbUtilsExecSQL(
+    `DELETE FROM push_notifications_log WHERE ${col("dateSent")} < ?`,
+    [olderThanIso],
+  );
 }
 
 /** Assignee user ids per task id, for the given candidate tasks. */
@@ -133,12 +180,8 @@ export async function NotificationsDataListAssigneesByTaskIds(
   taskIds: string[],
 ): Promise<Map<string, string[]>> {
   const assigneesByTask = new Map<string, string[]>();
-  if (taskIds.length === 0) {
-    return assigneesByTask;
-  }
-  const placeholders = taskIds.map(() => "?").join(", ");
-  const rows = await DbUtilsQuerySQL(
-    `SELECT ${col("taskId")} AS "taskId", ${col("userId")} AS "userId" FROM task_assignees WHERE ${col("taskId")} IN (${placeholders})`,
+  const rows = await DbUtilsQuerySQLIn(
+    `SELECT ${col("taskId")} AS "taskId", ${col("userId")} AS "userId" FROM task_assignees WHERE ${col("taskId")} IN (:ids)`,
     taskIds,
   );
   for (const row of rows) {
@@ -165,11 +208,10 @@ export async function NotificationsDataListVisibleProjectIdsForUsers(
   for (const userId of userIds) {
     visibleByUser.set(userId, new Set());
   }
-  const placeholders = userIds.map(() => "?").join(", ");
-  const rows = await DbUtilsQuerySQL(
+  const rows = await DbUtilsQuerySQLIn(
     `SELECT ${col("id")} AS "projectId", NULL AS "userId" FROM projects WHERE ${col("visibility")} = 'public'
      UNION ALL
-     SELECT ${col("projectId")} AS "projectId", ${col("userId")} AS "userId" FROM project_users WHERE ${col("userId")} IN (${placeholders})`,
+     SELECT ${col("projectId")} AS "projectId", ${col("userId")} AS "userId" FROM project_users WHERE ${col("userId")} IN (:ids)`,
     userIds,
   );
   for (const row of rows) {

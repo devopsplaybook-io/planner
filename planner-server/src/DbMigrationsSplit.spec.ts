@@ -62,4 +62,57 @@ describe("SplitSqlStatements", () => {
     expect(SplitSqlStatements("")).toEqual([]);
     expect(SplitSqlStatements("-- only a comment;\n")).toEqual([]);
   });
+
+  it("should not split on a semicolon inside a block comment", () => {
+    const statements = SplitSqlStatements(
+      "SELECT 1 /* a; b; c */; SELECT 2;",
+    );
+    expect(statements).toEqual(["SELECT 1", "SELECT 2"]);
+  });
+
+  it("should handle nested block comments", () => {
+    const statements = SplitSqlStatements(
+      "SELECT 1 /* outer /* inner ; */ still outer ; */; SELECT 2;",
+    );
+    expect(statements).toEqual(["SELECT 1", "SELECT 2"]);
+  });
+
+  it("should drop multi-line block comments between statements", () => {
+    const statements = SplitSqlStatements(
+      "CREATE TABLE a (id INTEGER);\n/*\n multi;\n line;\n*/\nCREATE TABLE b (id INTEGER);",
+    );
+    expect(statements).toEqual([
+      "CREATE TABLE a (id INTEGER)",
+      "CREATE TABLE b (id INTEGER)",
+    ]);
+  });
+
+  it("should keep a line comment marker inside a block comment literal", () => {
+    const statements = SplitSqlStatements(
+      "/* -- not a line comment; */ SELECT 1;",
+    );
+    expect(statements).toEqual(["SELECT 1"]);
+  });
+
+  it("should keep block comment markers inside a string literal", () => {
+    const statements = SplitSqlStatements(
+      "INSERT INTO t (v) VALUES ('/* not a comment; */'); SELECT 2;",
+    );
+    expect(statements).toEqual([
+      "INSERT INTO t (v) VALUES ('/* not a comment; */')",
+      "SELECT 2",
+    ]);
+  });
+
+  it("should handle a block comment and a statement on the same line", () => {
+    const statements = SplitSqlStatements(
+      "/* leading; */ SELECT 1 /* trailing; */; SELECT 2;",
+    );
+    expect(statements).toEqual(["SELECT 1", "SELECT 2"]);
+  });
+
+  it("should not emit comment-only statements", () => {
+    expect(SplitSqlStatements("/* only; a comment */")).toEqual([]);
+    expect(SplitSqlStatements("/* a; */ ; /* b; */")).toEqual([]);
+  });
 });

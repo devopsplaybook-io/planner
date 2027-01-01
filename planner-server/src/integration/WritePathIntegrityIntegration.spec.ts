@@ -1,10 +1,13 @@
 import * as fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
+import Fastify from "fastify";
 import {
   DbUtilsClose,
   DbUtilsExecSQL,
   DbUtilsInit,
+  DbUtilsQueryCountGet,
+  DbUtilsQueryCountReset,
   DbUtilsQuerySQL,
   DbUtilsTransaction,
 } from "../utils/DbUtils";
@@ -13,11 +16,21 @@ import { Config } from "../Config";
 import { Task } from "../model/Task";
 import { Note } from "../model/Note";
 import { TaskTemplate } from "../model/TaskTemplate";
-import { TasksDataAdd } from "../tasks/TasksData";
-import { NotesDataAdd } from "../notes/NotesData";
-import { TaskTemplatesAdd } from "../tasktemplates/TaskTemplatesData";
+import { Project } from "../model/Project";
+import { NotesDataAdd, addNoteLabel } from "../notes/NotesData";
+import {
+  TaskTemplatesAdd,
+  TaskTemplatesGet,
+  TaskTemplatesReplace,
+} from "../tasktemplates/TaskTemplatesData";
 import { createInstanceFromTemplate } from "../tasktemplates/TaskTemplatesInstance";
 import {
+  TasksDataAdd,
+  addTaskAttachment,
+} from "../tasks/TasksData";
+import { TasksRoutes, validateDependencies } from "../tasks/TasksRoutes";
+import {
+  ProjectsDataAdd,
   ProjectsDataGet,
   ProjectsDataUpdate,
   addProjectUser,
@@ -30,6 +43,17 @@ import {
  * transaction, and the project access / template instance rewrites are
  * all-or-nothing.
  */
+
+jest.mock("../users/Auth", () => ({
+  AuthGetUserSession: jest.fn(async () => ({
+    isAuthenticated: true,
+    userId: "u-integrity",
+    userName: "User",
+    role: "admin",
+  })),
+  AuthMustBeAuthenticated: jest.fn(async () => undefined),
+  AuthRateLimitKey: jest.fn(() => "key"),
+}));
 
 const dir = path.join(
   os.tmpdir(),
@@ -82,6 +106,7 @@ describe("write path integrity (integration)", () => {
 
     await insertProject("p-integrity");
     await insertProject("p-access");
+    await insertProject("p-move");
     await insertUser("u-integrity");
     await insertUser("u-integrity-2");
     await insertUser("u-access");
@@ -120,6 +145,23 @@ describe("write path integrity (integration)", () => {
     expect(await countRows("tasks", "id", retried.id)).toBe(1);
   });
 
+  it("should roll back a project creation with an unknown user", async () => {
+    const failed = new Project();
+    failed.name = "Atomic Project";
+    failed.userAccess = [{ userId: "ghost", permission: "all" }];
+
+    await expect(ProjectsDataAdd(failed)).rejects.toThrow();
+    expect(await countRows("projects", "id", failed.id)).toBe(0);
+    expect(await countRows("project_users", "projectId", failed.id)).toBe(0);
+
+    const retried = new Project();
+    retried.name = "Atomic Project";
+    retried.userAccess = [{ userId: "u-integrity", permission: "all" }];
+    await expect(ProjectsDataAdd(retried)).resolves.toBeUndefined();
+    expect(await countRows("projects", "id", retried.id)).toBe(1);
+    expect(await countRows("project_users", "projectId", retried.id)).toBe(1);
+  });
+
   it("should roll back a note creation with an invalid label", async () => {
     const failed = new Note();
     failed.projectId = "p-integrity";
@@ -137,6 +179,16 @@ describe("write path integrity (integration)", () => {
     await expect(NotesDataAdd(retried)).resolves.toBeUndefined();
     expect(await countRows("notes", "id", retried.id)).toBe(1);
     expect(await countRows("note_labels", "noteId", retried.id)).toBe(1);
+  });
+
+  it("should ignore a duplicate note label insert", async () => {
+    const note = new Note();
+    note.projectId = "p-integrity";
+    note.title = "Label Note";
+    await NotesDataAdd(note);
+    await addNoteLabel(note.id, "dup");
+    await expect(addNoteLabel(note.id, "dup")).resolves.toBeUndefined();
+    expect(await countRows("note_labels", "noteId", note.id)).toBe(1);
   });
 
   it("should roll back a template creation with an unknown assignee", async () => {
@@ -334,5 +386,98 @@ describe("write path integrity (integration)", () => {
       await countRows("task_template_runs", "templateId", template.id),
     ).toBe(0);
     expect(await fs.readdir(attachmentDir)).toEqual(["only-source.txt"]);
+  });
+
+  // ==================== H6: atomic template replace ====================
+
+  it("should keep old template fields when a replace with an unknown assignee fails", async () => {
+    const template = new TaskTemplate();
+    template.projectId = "p-integrity";
+    template.title = "Old title";
+    template.assignees = [{ userId: "u-integrity" }];
+    template.labels = ["old-label"];
+    await TaskTemplatesAdd(template);
+
+    const changed = await TaskTemplatesGet(template.id);
+    changed.projectId = "p-move";
+    changed.title = "New title";
+    await expect(
+      TaskTemplatesReplace(changed, ["ghost"], ["new-label"]),
+    ).rejects.toThrow();
+
+    const stored = await TaskTemplatesGet(template.id);
+    expect(stored.projectId).toBe("p-integrity");
+    expect(stored.title).toBe("Old title");
+    expect(stored.assignees.map((a) => a.userId)).toEqual(["u-integrity"]);
+    expect(stored.labels).toEqual(["old-label"]);
+  });
+
+  // ==================== M6: batched dependency validation ====================
+
+  it("should validate 10 dependencies with a constant small query count", async () => {
+    const dependencyIds: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const dependency = makeTask("p-integrity");
+      dependency.title = `Dependency ${i}`;
+      await TasksDataAdd(dependency);
+      dependencyIds.push(dependency.id);
+    }
+    const session = {
+      isAuthenticated: true,
+      userId: "u-integrity",
+      userName: "User",
+      role: "user" as const,
+    };
+    DbUtilsQueryCountReset();
+    const result = await validateDependencies(null, dependencyIds, session);
+    const used = DbUtilsQueryCountGet();
+    expect(result.ids).toEqual(dependencyIds);
+    expect(result.errorStatus).toBeUndefined();
+    expect(used).toBeGreaterThan(0);
+    expect(used).toBeLessThanOrEqual(5);
+  });
+
+  // ==================== M13: atomic clone ====================
+
+  it("should remove the task, attachment row and copied file when the clone write fails", async () => {
+    const attachmentDir = path.join(dir, "attachments", "clone-fail");
+    await fs.ensureDir(attachmentDir);
+    const sourcePath = path.join(attachmentDir, "source.txt");
+    await fs.writeFile(sourcePath, "clone me");
+
+    const source = makeTask("p-integrity");
+    source.title = "Source";
+    await TasksDataAdd(source);
+    await addTaskAttachment(source.id, "source.txt", sourcePath, "att-source");
+    // Force the cloned row to fail its foreign key at insert time
+    await DbUtilsExecSQL("PRAGMA foreign_keys = OFF");
+    await DbUtilsExecSQL(
+      "INSERT INTO task_dependencies (taskId, dependsOnTaskId) VALUES (?, ?)",
+      [source.id, "missing-dependency"],
+    );
+    await DbUtilsExecSQL("PRAGMA foreign_keys = ON");
+
+    const projectTasksBefore = await countRows(
+      "tasks",
+      "projectId",
+      "p-integrity",
+    );
+    const attachmentsBefore = await countAllRows("task_attachments");
+
+    const app = Fastify();
+    await new TasksRoutes().getRoutes(app);
+    await app.ready();
+    const res = await app.inject({
+      method: "POST",
+      url: `/${source.id}/clone`,
+    });
+    await app.close();
+
+    expect(res.statusCode).toBe(500);
+    expect(await countRows("tasks", "projectId", "p-integrity")).toBe(
+      projectTasksBefore,
+    );
+    expect(await countAllRows("task_attachments")).toBe(attachmentsBefore);
+    expect(await fs.readdir(attachmentDir)).toEqual(["source.txt"]);
   });
 });

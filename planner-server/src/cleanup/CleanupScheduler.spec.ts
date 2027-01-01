@@ -13,8 +13,14 @@ import {
   CleanupDataListTaskAttachmentsOlderThan,
 } from "./CleanupData";
 import * as fs from "fs-extra";
+import { CleanupLockAcquire, CleanupLockRelease } from "./CleanupLock";
 
 jest.mock("fs-extra");
+
+jest.mock("./CleanupLock", () => ({
+  CleanupLockAcquire: jest.fn(async () => "cleanup-token"),
+  CleanupLockRelease: jest.fn(async () => undefined),
+}));
 
 jest.mock("../settings/SettingsData", () => ({
   SettingsDataGet: jest.fn(),
@@ -83,6 +89,21 @@ beforeEach(() => {
 });
 
 describe("CleanupRunOnce", () => {
+  it("should skip the run when another process holds the lock", async () => {
+    mockStoredRules([{ projectId: "p1", enabled: true }]);
+    (CleanupLockAcquire as jest.Mock).mockResolvedValueOnce(null);
+    const summary = await CleanupRunOnce(NOW);
+    expect(summary).toEqual({
+      projects: 0,
+      tasksDeleted: 0,
+      attachmentsDeleted: 0,
+      voiceMessagesDeleted: 0,
+      failures: 0,
+    });
+    expect(ProjectsDataList).not.toHaveBeenCalled();
+    expect(CleanupLockRelease).not.toHaveBeenCalled();
+  });
+
   it("should delete nothing when no rules are stored", async () => {
     (SettingsDataGet as jest.Mock).mockResolvedValue(null);
     const summary = await CleanupRunOnce(NOW);

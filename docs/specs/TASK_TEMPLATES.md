@@ -49,6 +49,9 @@ The **Automation** section is specific to templates (tasks do not have it):
 [x] Attachments: templates support the same attachment lifecycle as tasks (upload, download through the authenticated blob mechanism, delete); audio attachments play inline. An upload larger than the configured `ATTACHMENT_MAX_SIZE` answers 413, removes the partial file and records no attachment; a file exactly at the limit is accepted. Attachment payloads never expose server file paths; downloads stream by attachment id with an RFC 6266 `Content-Disposition` carrying an ASCII fallback plus a UTF-8 `filename*`, so non-ASCII names download with their exact name.
 
 [x] Labels and assignees: template labels follow the task label rules (trimmed, non-empty, at most 100 characters, de-duplicated, 400 otherwise) on create and update; assignee ids must reference existing users and an unknown user answers 400 before anything is written.
+[x] Field validation: template create and update validate the same content fields as tasks (title non-empty at most 200 characters, description at most 50,000 characters, priority high/medium/low, checklist at most 25 items of at most 200 characters with boolean done flags); invalid input answers 400 and persists nothing. Comment text must be a non-empty string of at most 10,000 characters (400 otherwise).
+[x] Atomic replace: replacing a template's content, assignees and labels runs in one transaction and validates the assignees first, so a failing write (e.g. an unknown assignee) leaves the previous template row, assignees and labels intact.
+[x] Writes in archived projects are rejected with 400, including creating a template instance, moving a template into an archived project, deleting a template in one, or commenting on it.
 
 [x] Comments: templates support the same comment lifecycle as tasks (markdown rendering, edit, delete); the write rules are the template's project permission rules (see Visibility below).
 
@@ -88,4 +91,4 @@ The **Automation** section is specific to templates (tasks do not have it):
 
 [x] The migration is transactional per task, isolated (one failing task does not block the others), runs before the scheduler starts, and when no recurring tasks remain it drops the legacy column and records its completion so later startups are no-ops.
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-11-01_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | 2027-01-01_

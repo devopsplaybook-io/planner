@@ -5,12 +5,26 @@ import {
 } from "../utils/DbUtils";
 import { TaskTemplatesBackfillFromRecurrence } from "./TaskTemplatesBackfill";
 
-jest.mock("../utils/DbUtils", () => ({
-  DbUtilsQuerySQL: jest.fn(),
-  DbUtilsExecSQL: jest.fn(),
-  DbUtilsTransaction: jest.fn(async (fn: () => Promise<void>) => fn()),
-  DbUtilsGetType: jest.fn(() => "sqlite"),
-}));
+jest.mock("../utils/DbUtils", () => {
+  const query = jest.fn();
+  const queryIn = jest.fn(async (template: string, items: unknown[], chunkSize = 500) => {
+    if (items.length === 0) return [];
+    const rows: unknown[] = [];
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize);
+      const sql = template.replace(":ids", chunk.map(() => "?").join(", "));
+      rows.push(...(await query(sql, chunk)));
+    }
+    return rows;
+  });
+  return {
+    DbUtilsQuerySQL: query,
+    DbUtilsQuerySQLIn: queryIn,
+    DbUtilsExecSQL: jest.fn(),
+    DbUtilsTransaction: jest.fn(async (fn: () => Promise<void>) => fn()),
+    DbUtilsGetType: jest.fn(() => "sqlite"),
+  };
+});
 
 const mockedQuery = DbUtilsQuerySQL as jest.Mock;
 const mockedExec = DbUtilsExecSQL as jest.Mock;
@@ -205,6 +219,34 @@ describe("TaskTemplatesBackfillFromRecurrence", () => {
         (call) => call[6],
       );
       expect(crons).toEqual([null, null]);
+    });
+
+    it("should clamp a monthly due date day above 28 to the 28th and keep days up to 28", async () => {
+      mockedQuery.mockImplementation(async (sql: string) => {
+        if (sql.startsWith("SELECT value FROM metadata")) return [];
+        if (sql === SELECT_RECURRING)
+          return [
+            recurringRow({
+              id: "t1",
+              dueDate: "2026-01-31",
+              recurrence: JSON.stringify({ frequency: "monthly", interval: 1 }),
+            }),
+            recurringRow({
+              id: "t2",
+              dueDate: "2026-02-15",
+              recurrence: JSON.stringify({ frequency: "monthly", interval: 1 }),
+            }),
+          ];
+        if (sql.startsWith("SELECT name FROM task_labels")) return [];
+        if (sql.startsWith("SELECT userId FROM task_assignees")) return [];
+        if (sql.startsWith("SELECT COUNT(*)")) return [{ count: 0 }];
+        return [];
+      });
+      await TaskTemplatesBackfillFromRecurrence();
+      const crons = insertCalls("INSERT INTO task_templates").map(
+        (call) => call[6],
+      );
+      expect(crons).toEqual(["0 0 28 * *", "0 0 15 * *"]);
     });
 
     it("should drop the column and record the flag when all rows converted", async () => {

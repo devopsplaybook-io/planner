@@ -7,11 +7,26 @@ jest.mock("fs-extra");
 jest.mock("axios");
 jest.mock("node-cron", () => ({
   schedule: jest.fn(),
+  validate: jest.fn(() => true),
 }));
-jest.mock("../utils/DbUtils", () => ({
-  DbUtilsGetType: jest.fn(() => "sqlite"),
-  DbUtilsQuerySQL: jest.fn(),
-}));
+jest.mock("../utils/DbUtils", () => {
+  const query = jest.fn();
+  const queryIn = jest.fn(async (template: string, items: unknown[], chunkSize = 500) => {
+    if (items.length === 0) return [];
+    const rows: unknown[] = [];
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize);
+      const sql = template.replace(":ids", chunk.map(() => "?").join(", "));
+      rows.push(...(await query(sql, chunk)));
+    }
+    return rows;
+  });
+  return {
+    DbUtilsGetType: jest.fn(() => "sqlite"),
+    DbUtilsQuerySQL: query,
+    DbUtilsQuerySQLIn: queryIn,
+  };
+});
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const mockPathExists = (fs as any).pathExists as jest.Mock;
@@ -30,6 +45,7 @@ import {
   RecommendationGetCached,
   RecommendationGenerateAll,
   RecommendationGenerateForUser,
+  RecommendationPruneCache,
 } from "./Recommendation";
 import { Config } from "../Config";
 
@@ -65,6 +81,20 @@ describe("Recommendation", () => {
         "0 0 * * *",
         expect.any(Function),
       );
+    });
+
+    it("should not schedule cron job when the schedule expression is invalid", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const cron = require("node-cron");
+      cron.validate.mockReturnValueOnce(false);
+      const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+      config.LLM_RECOMMENDATION_SCHEDULE_CRON = "not a cron";
+      await RecommendationInit(config);
+      expect(cron.schedule).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("Invalid LLM_RECOMMENDATION_SCHEDULE_CRON"),
+      );
+      errorSpy.mockRestore();
     });
 
     it("should not schedule cron job when feature is disabled", async () => {
@@ -239,6 +269,55 @@ describe("Recommendation", () => {
       );
     });
 
+    it("should not echo raw LLM error details into the cached analysis", async () => {
+      mockAxios.post.mockRejectedValue(
+        Object.assign(new Error("provider failed: secret-key-123"), {
+          response: { status: 400 },
+        }),
+      );
+      await RecommendationInit(config);
+      await RecommendationGenerateForUser("user-1");
+      const writeCall = mockWriteJson.mock.calls.find(
+        (call: unknown[]) =>
+          String(call[0]).includes("recommendation-user-1.json"),
+      );
+      const result = writeCall![1] as { analysis: string };
+      expect(result.analysis).toContain("failed");
+      expect(result.analysis).not.toContain("secret-key-123");
+      expect(result.analysis).not.toContain("provider failed");
+    });
+
+    it("should wrap untrusted task data in the prompt", async () => {
+      mockAxios.post.mockResolvedValue({
+        data: {
+          choices: [
+            {
+              message: {
+                content: "## Analysis\nok\n\n## Recommendations\nok",
+              },
+            },
+          ],
+        },
+      });
+      await RecommendationInit(config);
+      await RecommendationGenerateForUser("user-1");
+      const body = mockAxios.post.mock.calls[0][1] as {
+        messages: { role: string; content: string }[];
+      };
+      const system = body.messages.find((m) => m.role === "system")!;
+      const user = body.messages.find((m) => m.role === "user")!;
+      expect(system.content).toContain("untrusted user data");
+      expect(system.content).toContain("<task_data>");
+      expect(user.content).toContain("<task_data>");
+      expect(user.content).toContain("</task_data>");
+      expect(user.content.indexOf("task-1")).toBeGreaterThan(
+        user.content.indexOf("<task_data>"),
+      );
+      expect(user.content.indexOf("task-1")).toBeLessThan(
+        user.content.indexOf("</task_data>"),
+      );
+    });
+
     it("should include task data in cached output", async () => {
       const llmResponse = {
         data: {
@@ -393,7 +472,7 @@ describe("Recommendation", () => {
         expect(call.sql).toContain(
           "IN (SELECT id FROM projects WHERE visibility = 'public')",
         );
-        expect(call.params).toEqual(["user-1", "user-1"]);
+        expect(call.params).toEqual(["user-1", "user-1", 500]);
       }
     });
 
@@ -408,7 +487,7 @@ describe("Recommendation", () => {
       expect(taskCalls).toHaveLength(2);
       for (const call of taskCalls) {
         expect(call.sql).not.toContain("visibility = 'public'");
-        expect(call.params).toEqual(["user-1"]);
+        expect(call.params).toEqual(["user-1", 500]);
       }
     });
 
@@ -425,8 +504,26 @@ describe("Recommendation", () => {
       expect(allTaskCalls).toHaveLength(2);
       for (const call of allTaskCalls) {
         expect(call.sql).toContain("visibility = 'public'");
-        expect(call.params).toEqual(["user-1"]);
+        expect(call.params).toEqual(["user-1", 500]);
       }
+    });
+
+    it("should bound and deterministically order the task stats queries", async () => {
+      mockUserQueries("admin", 2);
+      await RecommendationInit(config);
+      await RecommendationGenerateForUser("user-1");
+      const taskCalls = captures.filter((call) =>
+        call.sql.includes("task_assignees"),
+      );
+      expect(taskCalls).toHaveLength(2);
+      for (const call of taskCalls) {
+        expect(call.sql).toContain("ORDER BY");
+        expect(call.sql).toContain("LIMIT ?");
+        expect(call.params[call.params.length - 1]).toBe(500);
+      }
+      const [openCall, doneCall] = taskCalls;
+      expect(openCall.sql).toContain("dueDate");
+      expect(doneCall.sql).toContain("dateUpdated");
     });
 
     it("should not filter all-task stats in single-user mode for admins", async () => {
@@ -442,7 +539,7 @@ describe("Recommendation", () => {
       expect(allTaskCalls).toHaveLength(2);
       for (const call of allTaskCalls) {
         expect(call.sql).not.toContain("visibility = 'public'");
-        expect(call.params).toEqual([]);
+        expect(call.params).toEqual([500]);
       }
     });
   });
@@ -551,6 +648,57 @@ describe("Recommendation", () => {
       await expect(RecommendationGenerateAll()).rejects.toThrow("db down");
       await expect(RecommendationGenerateAll()).resolves.toBeUndefined();
       expect(userListCalls).toBe(2);
+    });
+  });
+
+  describe("RecommendationPruneCache", () => {
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    beforeEach(() => {
+      config = new Config();
+      config.DATA_DIR = "/tmp/test-data";
+      config.LLM_RECOMMENDATION_ENABLED = true;
+    });
+
+    it("should remove unknown-user and stale files while keeping valid recent ones", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const mockReaddir = (fs as any).readdir as jest.Mock;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const mockStat = (fs as any).stat as jest.Mock;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const mockRemove = (fs as any).remove as jest.Mock;
+      mockEnsureDir.mockResolvedValue(undefined);
+      mockReaddir.mockResolvedValue([
+        "recommendation-valid.json",
+        "recommendation-old.json",
+        "recommendation-ghost.json",
+        "unrelated.txt",
+      ]);
+      const recent = new Date();
+      const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+      mockStat.mockImplementation((filePath: string) => {
+        if (filePath.endsWith("recommendation-valid.json")) {
+          return Promise.resolve({ mtimeMs: recent.getTime() });
+        }
+        return Promise.resolve({ mtimeMs: old.getTime() });
+      });
+      mockRemove.mockResolvedValue(undefined);
+
+      await RecommendationPruneCache(new Set(["valid", "old"]));
+
+      const removed = mockRemove.mock.calls.map((c: unknown[]) => c[0]);
+      expect(removed).toContain(
+        path.join("/tmp/test-data", "recommendation-old.json"),
+      );
+      expect(removed).toContain(
+        path.join("/tmp/test-data", "recommendation-ghost.json"),
+      );
+      expect(removed).not.toContain(
+        path.join("/tmp/test-data", "recommendation-valid.json"),
+      );
+      expect(removed).not.toContain(
+        path.join("/tmp/test-data", "unrelated.txt"),
+      );
+      await sleep(0);
     });
   });
 });

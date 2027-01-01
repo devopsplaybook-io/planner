@@ -221,6 +221,23 @@ describe("describeTemplateCron", () => {
     );
   });
 
+  it("should clamp a monthly day above 28 so every month fires", () => {
+    expect(
+      describeTemplateCron({
+        frequency: "monthly",
+        interval: 1,
+        monthDay: 31,
+      }),
+    ).toBe("0 0 28 * *");
+    expect(
+      describeTemplateCron({
+        frequency: "monthly",
+        interval: 1,
+        dueDate: "2026-01-31",
+      }),
+    ).toBe("0 0 28 * *");
+  });
+
   it("should return null for intervals greater than one", () => {
     expect(describeTemplateCron({ frequency: "daily", interval: 2 })).toBeNull();
     expect(

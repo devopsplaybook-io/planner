@@ -634,6 +634,83 @@ describe("NotesRoutes project visibility", () => {
       `attachment; filename="R_sum_ final.pdf"; filename*=UTF-8''R%C3%A9sum%C3%A9%20final.pdf`,
     );
   });
+  it("should reject creating a note with an invalid title or description", async () => {
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const missing = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: { projectId: publicProject.id },
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error).toBe(
+      "Invalid: title (must be a non-empty string)",
+    );
+    const longDescription = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: {
+        projectId: publicProject.id,
+        title: "Ok",
+        description: "x".repeat(50001),
+      },
+    });
+    expect(longDescription.statusCode).toBe(400);
+    expect(longDescription.json().error).toContain(
+      "Invalid: description (must be at most",
+    );
+    expect(NotesDataAdd).not.toHaveBeenCalled();
+  });
+
+  it("should reject note comments with a missing or too-long body", async () => {
+    const note = makeNote(publicProject);
+    (NotesDataGet as jest.Mock).mockResolvedValue(note);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    const missing = await app.inject({
+      method: "POST",
+      url: `/${note.id}/comments`,
+      payload: {},
+    });
+    expect(missing.statusCode).toBe(400);
+    expect(missing.json().error).toBe("Missing: text");
+    const tooLong = await app.inject({
+      method: "POST",
+      url: `/${note.id}/comments`,
+      payload: { text: "x".repeat(10001) },
+    });
+    expect(tooLong.statusCode).toBe(400);
+    expect(tooLong.json().error).toBe(
+      "Invalid: text (must be at most 10000 characters)",
+    );
+    expect(addNoteComment).not.toHaveBeenCalled();
+  });
+
+  it("should serve MP3 files inline as audio/mpeg", async () => {
+    const note = makeNote(publicProject);
+    (NotesDataGet as jest.Mock).mockResolvedValue(note);
+    (ProjectsDataGet as jest.Mock).mockResolvedValue(publicProject);
+    (getNoteAttachment as jest.Mock).mockResolvedValue({
+      id: "att-mp3",
+      fileName: "voice.mp3",
+      filePath: "/data/attachments/notes/att-mp3.mp3",
+      dateCreated: "2026-10-18T00:00:00.000Z",
+      noteId: note.id,
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-require-imports
+    const mockFs = require("fs-extra") as any;
+    mockFs.pathExists.mockResolvedValue(true);
+    mockFs.createReadStream.mockReturnValue(Readable.from(["mp3-bytes"]));
+
+    const res = await app.inject({
+      method: "GET",
+      url: `/${note.id}/attachments/att-mp3?inline=true`,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["content-type"]).toContain("audio/mpeg");
+    expect(res.headers["content-disposition"]).toContain("inline");
+    expect(res.headers["content-security-policy"]).toBe("sandbox");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+  });
 });
 
 describe("NotesRoutes archived project guard", () => {
