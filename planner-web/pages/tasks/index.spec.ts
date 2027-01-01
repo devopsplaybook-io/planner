@@ -97,6 +97,8 @@ const stubs = {
 
 beforeEach(() => {
   route.query = {};
+  tasksStore.tasks = [];
+  statusesStore.catalogNames = ["To Do"];
   tasksStore.fetchAll.mockClear();
   labelsStore.fetchAll.mockClear();
   router.replace.mockClear();
@@ -156,5 +158,85 @@ describe("Tasks board label filter", () => {
       { labels?: string[] },
     ];
     expect(opts.labels).toEqual(["bug"]);
+  });
+});
+
+describe("Tasks board grouping", () => {
+  const TaskCardStub = defineComponent({
+    name: "TaskCard",
+    props: { task: { type: Object, required: true } },
+    setup(props) {
+      return () => h("div", { class: "task-card-stub" }, (props.task as { id: string }).id);
+    },
+  });
+
+  it("renders each status column from a precomputed grouping with sorted tasks", async () => {
+    statusesStore.catalogNames = ["To Do", "Done"];
+    tasksStore.tasks = [
+      {
+        id: "old",
+        status: "To Do",
+        dateCreated: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "new",
+        status: "To Do",
+        dateCreated: "2026-01-02T00:00:00Z",
+      },
+      {
+        id: "dangling",
+        status: "Archived-ish",
+        dateCreated: "2026-01-03T00:00:00Z",
+      },
+    ];
+    const wrapper = mount(TasksPage, {
+      global: {
+        components: { ...stubs, TaskCard: TaskCardStub },
+      },
+    });
+    await flushPromises();
+
+    const columns = wrapper.findAll(".kanban-column");
+    expect(
+      columns.map((column) => column.find(".column-header").text()),
+    ).toEqual([
+      expect.stringContaining("To Do"),
+      expect.stringContaining("Done"),
+      expect.stringContaining("Archived-ish"),
+    ]);
+    expect(columns[0]!.find(".column-count").text()).toBe("2");
+    expect(columns[0]!.findAll(".task-card-stub").map((c) => c.text())).toEqual([
+      "new",
+      "old",
+    ]);
+    expect(columns[1]!.find(".column-count").text()).toBe("0");
+    expect(columns[1]!.find(".empty-column").exists()).toBe(true);
+    expect(columns[2]!.find(".column-count").text()).toBe("1");
+  });
+
+  it("restricts statuses to the selected project subtree and keeps dangling task statuses", async () => {
+    projectsStore.selectedProjectFilter = "p1";
+    projectsStore.projects = [
+      { id: "p1", statuses: ["Done"] },
+      { id: "p2", statuses: ["To Do"] },
+    ] as never;
+    projectsStore.subtreeProjectIds.mockReturnValue(["p1"]);
+    statusesStore.catalogNames = ["To Do", "Done"];
+    tasksStore.tasks = [
+      { id: "t1", status: "To Do", dateCreated: "2026-01-02T00:00:00Z" },
+    ];
+    const wrapper = mount(TasksPage, {
+      global: { components: { ...stubs, TaskCard: TaskCardStub } },
+    });
+    await flushPromises();
+    const headers = wrapper
+      .findAll(".column-header")
+      .map((header) => header.text());
+    expect(headers).toHaveLength(2);
+    expect(headers[0]).toContain("Done");
+    expect(headers[1]).toContain("To Do");
+    projectsStore.selectedProjectFilter = "";
+    projectsStore.projects = [];
+    projectsStore.subtreeProjectIds.mockReturnValue(undefined);
   });
 });

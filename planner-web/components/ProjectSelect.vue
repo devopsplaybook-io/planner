@@ -243,50 +243,70 @@ function toggleOpen() {
   }
 }
 
+let resizeObserver = null;
+let scrollContainer = null;
+let active = false;
+
+function attachRepositionListeners() {
+  if (active) return;
+  active = true;
+  window.addEventListener("resize", positionPopover, { passive: true });
+  // Capture phase catches scroll of any ancestor scroll container (page,
+  // dialog content, popover list) without attaching to each one.
+  window.addEventListener("scroll", positionPopover, { passive: true, capture: true });
+  const trigger = rootEl.value?.querySelector(".project-select-trigger");
+  scrollContainer =
+    rootEl.value?.closest("dialog, [role='dialog'], article, .modal") ?? null;
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(positionPopover);
+    if (trigger) resizeObserver.observe(trigger);
+    if (scrollContainer) resizeObserver.observe(scrollContainer);
+  }
+  scrollContainer?.addEventListener("transitionend", positionPopover);
+  scrollContainer?.addEventListener("animationend", positionPopover);
+  document.fonts?.ready?.then?.(() => {
+    if (active && open.value) positionPopover();
+  });
+}
+
+function detachRepositionListeners() {
+  if (!active) return;
+  active = false;
+  window.removeEventListener("resize", positionPopover);
+  window.removeEventListener("scroll", positionPopover, { capture: true });
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  scrollContainer?.removeEventListener("transitionend", positionPopover);
+  scrollContainer?.removeEventListener("animationend", positionPopover);
+  scrollContainer = null;
+}
+
 function openPopover() {
   open.value = true;
   activeIndex.value = 0;
+  attachRepositionListeners();
   nextTick(() => {
     searchEl.value?.focus();
     positionPopover();
     scrollActiveIntoView();
   });
   document.addEventListener("click", onDocumentClick);
-  scheduleReposition();
 }
 
 function close() {
   open.value = false;
   search.value = "";
   document.removeEventListener("click", onDocumentClick);
-  if (repositionFrame !== null) {
-    cancelAnimationFrame(repositionFrame);
-    repositionFrame = null;
-  }
-}
-
-function scheduleReposition() {
-  if (repositionFrame !== null) {
-    return;
-  }
-  repositionFrame = requestAnimationFrame(() => {
-    repositionFrame = null;
-    if (!open.value) {
-      return;
-    }
-    positionPopover();
-    scheduleReposition();
-  });
+  detachRepositionListeners();
 }
 
 // The popover is fixed-positioned so page scroll containers cannot clip it;
 // it anchors to the trigger and flips to the left edge near the viewport's
-// right side. While open, a per-frame loop refreshes the coordinates: in a
-// freshly opened dialog the trigger moves right after the first measurement
-// (entrance animation, async content re-centering the dialog).
+// right side. While open, event-driven repositioning (scroll/resize/
+// ResizeObserver/dialog transition events) refreshes the coordinates when the
+// trigger moves, e.g. in a freshly opened dialog whose entrance animation or
+// async content re-centers it.
 const popoverStyle = ref({});
-
-let repositionFrame = null;
 
 function positionPopover() {
   const trigger = rootEl.value?.querySelector(".project-select-trigger");

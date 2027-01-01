@@ -92,6 +92,7 @@
 <script setup>
 import { readableTextColor } from "../utils/statusColor";
 import { formatLocalDate } from "../utils/date";
+import { groupTasksByDate } from "../utils/taskGrouping";
 
 const tasksStore = useTasksStore();
 const projectsStore = useProjectsStore();
@@ -127,6 +128,12 @@ const currentMonthName = computed(
 );
 const currentYear = computed(() => currentDate.value.getFullYear());
 
+const EMPTY_TASKS = [];
+
+// Precompute a date-keyed bucket map once per task-list change instead of
+// filtering the full task list for each of the 42 day cells
+const tasksByDate = computed(() => groupTasksByDate(tasksStore.tasks));
+
 const calendarDays = computed(() => {
   const year = currentDate.value.getFullYear();
   const month = currentDate.value.getMonth();
@@ -153,7 +160,7 @@ const calendarDays = computed(() => {
       dateStr: formatLocalDate(date),
       isCurrentMonth: false,
       isToday: date.getTime() === today.getTime(),
-      tasks: getTasksForDate(date),
+      tasks: tasksByDate.value.get(formatLocalDate(date)) ?? EMPTY_TASKS,
     });
   }
 
@@ -166,7 +173,7 @@ const calendarDays = computed(() => {
       dateStr: formatLocalDate(date),
       isCurrentMonth: true,
       isToday: date.getTime() === today.getTime(),
-      tasks: getTasksForDate(date),
+      tasks: tasksByDate.value.get(formatLocalDate(date)) ?? EMPTY_TASKS,
     });
   }
 
@@ -181,20 +188,13 @@ const calendarDays = computed(() => {
         dateStr: formatLocalDate(date),
         isCurrentMonth: false,
         isToday: date.getTime() === today.getTime(),
-        tasks: getTasksForDate(date),
+        tasks: tasksByDate.value.get(formatLocalDate(date)) ?? EMPTY_TASKS,
       });
     }
   }
 
   return days;
 });
-
-function getTasksForDate(date) {
-  const dateStr = formatLocalDate(date);
-  return tasksStore.tasks.filter(
-    (t) => t.dueDate && t.dueDate.startsWith(dateStr),
-  );
-}
 
 function dayTaskStyle(task) {
   const color = statusesStore.colorFor(task.status);
