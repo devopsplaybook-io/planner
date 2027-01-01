@@ -5,58 +5,7 @@ All notable changes to this project are documented here.
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.6.0] - 2027-01-01
-
-### Security
-
-- API-key management now requires an interactive JWT session: `POST`/`DELETE
-  /api/users/api-key` (own key) and `POST`/`DELETE /api/users/:id/api-key`
-  (admin) reject API-key credentials with 403, so a long-lived key can no
-  longer create, rotate or revoke keys. `GET` endpoints still accept either
-  credential; API keys keep working for other routes and the calendar feed.
-- Brute-force limiters: failed logins are capped at 10 per client IP + username
-  and 30 per client IP per 15 minutes; own-password changes are capped at 10
-  wrong old-password attempts per user and per client IP per 15 minutes. Both
-  answer 429 `Too Many Attempts` with `Retry-After`, and their in-memory maps
-  are bounded (10,000 keys, expired entries swept, oldest evicted).
-- `TRUST_PROXY` configures Fastify's `trustProxy` (default
-  `loopback,linklocal,uniquelocal`) so login/password limiters, login-code
-  limits and audit event IPs see the real client IP behind an ingress; set
-  `TRUST_PROXY=false` when the server is directly exposed.
-- Absolute session cap: sessions keep their 30-day sliding validity but can no
-  longer be renewed beyond 90 days (`JWT_SESSION_MAX_DURATION`, default
-  `7776000`). Issued JWTs carry `sessionStartedAt`, renewals preserve it and
-  tokens past the cap are rejected. Existing sessions acquire the cap on first
-  renewal.
-- Transactional user bootstrap and admin guards: first-admin bootstrap is
-  serialized (exactly one concurrent bootstrap wins), admin updates/deletes
-  re-check the last-admin invariant inside a transaction so concurrent
-  demotions/deletes cannot leave zero admins.
-- Login-code hardening: poll requests also have a per-client-IP limit
-  (`LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX`, default 120/60 s) on top
-  of the per-request-token limit; redemption fails closed when the approving
-  user was deleted (`approver_missing`, no session issued).
-- Calendar feed responses (including 401/403) carry `Cache-Control: private,
-  no-store` and `Pragma: no-cache`; the `x-api-key` header is documented as the
-  preferred authentication over the `?apiKey=` fallback.
-- Security headers: CSP images are restricted to `'self' data: blob:` (remote
-  `https:` images removed) and every response without its own policy carries
-  `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The inline
-  script hash scan retries when the web root is absent at startup.
-
-### Added
-
-- API-key creation validates `expiresAt`: it must be a valid future ISO date
-  when provided (`400 Invalid: expiresAt` otherwise); creating a key replaces
-  the previous key atomically in one transaction.
-- Migration `init-0031` (SQLite and PostgreSQL) adds indexes
-  `idx_api_keys_keyHash` and `users_login_codes_previous_code_hash`.
-- Atomic, validated runtime configuration reload: a new config file is built
-  and validated into a snapshot before being published in one step; failing
-  reloads keep the running configuration. Settings that only apply at startup
-  (port, trust proxy, multipart size, CORS, database/data dirs, `DEV_MODE`, all
-  `LOGIN_CODE_*` and registration-time `RATE_LIMIT_*` maxima) log a warning
-  when changed and require a restart.
+## [1.7.0] - 2027-01-01
 
 ### Changed
 
@@ -109,6 +58,59 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replicas do not run cleanup concurrently.
 - Shared helper cleanups: IN-list queries are chunked, and `ProjectHierarchy`
   mirrors the web client rules on the server.
+
+## [1.6.0] - 2027-01-01
+
+### Security
+
+- API-key management now requires an interactive JWT session: `POST`/`DELETE
+  /api/users/api-key` (own key) and `POST`/`DELETE /api/users/:id/api-key`
+  (admin) reject API-key credentials with 403, so a long-lived key can no
+  longer create, rotate or revoke keys. `GET` endpoints still accept either
+  credential; API keys keep working for other routes and the calendar feed.
+- Brute-force limiters: failed logins are capped at 10 per client IP + username
+  and 30 per client IP per 15 minutes; own-password changes are capped at 10
+  wrong old-password attempts per user and per client IP per 15 minutes. Both
+  answer 429 `Too Many Attempts` with `Retry-After`, and their in-memory maps
+  are bounded (10,000 keys, expired entries swept, oldest evicted).
+- `TRUST_PROXY` configures Fastify's `trustProxy` (default
+  `loopback,linklocal,uniquelocal`) so login/password limiters, login-code
+  limits and audit event IPs see the real client IP behind an ingress; set
+  `TRUST_PROXY=false` when the server is directly exposed.
+- Absolute session cap: sessions keep their 30-day sliding validity but can no
+  longer be renewed beyond 90 days (`JWT_SESSION_MAX_DURATION`, default
+  `7776000`). Issued JWTs carry `sessionStartedAt`, renewals preserve it and
+  tokens past the cap are rejected. Existing sessions acquire the cap on first
+  renewal.
+- Transactional user bootstrap and admin guards: first-admin bootstrap is
+  serialized (exactly one concurrent bootstrap wins), admin updates/deletes
+  re-check the last-admin invariant inside a transaction so concurrent
+  demotions/deletes cannot leave zero admins.
+- Login-code hardening: poll requests also have a per-client-IP limit
+  (`LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX`, default 120/60 s) on top
+  of the per-request-token limit; redemption fails closed when the approving
+  user was deleted (`approver_missing`, no session issued).
+- Calendar feed responses (including 401/403) carry `Cache-Control: private,
+  no-store` and `Pragma: no-cache`; the `x-api-key` header is documented as the
+  preferred authentication over the `?apiKey=` fallback.
+- Security headers: CSP images are restricted to `'self' data: blob:` (remote
+  `https:` images removed) and every response without its own policy carries
+  `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The inline
+  script hash scan retries when the web root is absent at startup.
+
+### Added
+
+- API-key creation validates `expiresAt`: it must be a valid future ISO date
+  when provided (`400 Invalid: expiresAt` otherwise); creating a key replaces
+  the previous key atomically in one transaction.
+- Migration `init-0031` (SQLite and PostgreSQL) adds indexes
+  `idx_api_keys_keyHash` and `users_login_codes_previous_code_hash`.
+- Atomic, validated runtime configuration reload: a new config file is built
+  and validated into a snapshot before being published in one step; failing
+  reloads keep the running configuration. Settings that only apply at startup
+  (port, trust proxy, multipart size, CORS, database/data dirs, `DEV_MODE`, all
+  `LOGIN_CODE_*` and registration-time `RATE_LIMIT_*` maxima) log a warning
+  when changed and require a restart.
 
 ### Rollout notes
 

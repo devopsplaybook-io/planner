@@ -215,13 +215,6 @@ export async function RunMigrations(
   migrationsDir = path.join(__dirname, `../sql/${DbUtilsGetType()}`),
 ): Promise<void> {
   const dbType = DbUtilsGetType();
-
-  // Ensure metadata table exists for tracking migrations
-  await DbUtilsExecSQL(
-    `CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT)`,
-    [],
-  );
-
   const files = (await fs.readdir(migrationsDir))
     .filter((f: string) => f.endsWith(".sql"))
     .sort();
@@ -234,6 +227,12 @@ export async function RunMigrations(
         MIGRATIONS_ADVISORY_LOCK.classId,
         MIGRATIONS_ADVISORY_LOCK.objId,
       ]);
+      // Metadata creation itself races when two fresh runners start at once:
+      // do it only after the advisory lock is held.
+      await DbUtilsExecSQL(
+        `CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT)`,
+        [],
+      );
       // Read the applied list only after holding the lock so a concurrent
       // runner's freshly recorded files are seen
       const appliedRows = await DbUtilsQuerySQL(
@@ -277,6 +276,11 @@ export async function RunMigrations(
     return;
   }
 
+  // Ensure metadata table exists for tracking migrations
+  await DbUtilsExecSQL(
+    `CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT)`,
+    [],
+  );
   const rows = await DbUtilsQuerySQL(
     "SELECT value FROM metadata WHERE key = 'migrations'",
     [],
