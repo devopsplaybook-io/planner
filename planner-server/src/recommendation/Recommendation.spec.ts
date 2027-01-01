@@ -216,12 +216,15 @@ describe("Recommendation", () => {
         "https://api.test.com/chat",
         expect.objectContaining({
           model: "test-model",
+          temperature: 0.3,
+          max_tokens: 4000,
           messages: expect.any(Array),
         }),
         expect.objectContaining({
           headers: expect.objectContaining({
             Authorization: "Bearer test-key",
           }),
+          timeout: 60000,
         }),
       );
 
@@ -234,6 +237,47 @@ describe("Recommendation", () => {
           tasks: expect.any(Array),
         }),
       );
+    });
+
+    it("should retry a 503 failure and cache the successful recommendation", async () => {
+      mockAxios.isAxiosError.mockImplementation(
+        (error: unknown) =>
+          Boolean((error as { isAxiosError?: boolean })?.isAxiosError),
+      );
+      const randomSpy = jest.spyOn(Math, "random").mockReturnValue(0);
+      mockAxios.post
+        .mockRejectedValueOnce(
+          Object.assign(new Error("upstream"), {
+            isAxiosError: true,
+            response: { status: 503 },
+          }),
+        )
+        .mockResolvedValueOnce({
+          data: {
+            choices: [
+              {
+                message: {
+                  content:
+                    "## Analysis\nRecovered analysis.\n\n## Recommendations\n- Recovered recommendation",
+                },
+              },
+            ],
+          },
+        });
+      try {
+        await RecommendationInit(config);
+        await RecommendationGenerateForUser("user-1");
+        expect(mockAxios.post).toHaveBeenCalledTimes(2);
+        expect(mockWriteJson).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            analysis: "Recovered analysis.",
+            recommendations: "- Recovered recommendation",
+          }),
+        );
+      } finally {
+        randomSpy.mockRestore();
+      }
     });
 
     it("should handle LLM returning empty response", async () => {

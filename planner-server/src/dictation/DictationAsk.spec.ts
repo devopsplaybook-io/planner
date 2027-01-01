@@ -279,6 +279,8 @@ describe("DictationAskQuestion", () => {
       config.LLM_API_URL,
       expect.objectContaining({
         model: config.LLM_MODEL,
+        temperature: 0.2,
+        max_tokens: 400,
         messages: expect.arrayContaining([
           expect.objectContaining({
             role: "system",
@@ -306,6 +308,29 @@ describe("DictationAskQuestion", () => {
       userSession,
       "What is due today?",
     );
+    expect(answer.generatedBy).toBe("deterministic");
+    expect(answer.answer).toBe("1 open task is due today.");
+  });
+
+  it("should attempt a 503 failure only once and fall back deterministically", async () => {
+    mockAxios.isAxiosError.mockImplementation(
+      (error: unknown) =>
+        Boolean((error as { isAxiosError?: boolean })?.isAxiosError),
+    );
+    const config = makeConfig();
+    config.LLM_API_KEY = "test-key";
+    mockAxios.post.mockRejectedValue(
+      Object.assign(new Error("upstream"), {
+        isAxiosError: true,
+        response: { status: 503 },
+      }),
+    );
+    const answer = await DictationAskQuestion(
+      config,
+      userSession,
+      "What is due today?",
+    );
+    expect(mockAxios.post).toHaveBeenCalledTimes(1);
     expect(answer.generatedBy).toBe("deterministic");
     expect(answer.answer).toBe("1 open task is due today.");
   });

@@ -7,6 +7,7 @@ import * as os from "os";
 import * as path from "path";
 import { Config } from "../Config";
 import { ReadEffectiveCpuCount } from "../utils/CpuLimits";
+import { LlmComplete } from "../utils/LlmUtils";
 import {
   ACTIONS_SYSTEM_PROMPT,
   BuildActionsPrompt,
@@ -949,7 +950,7 @@ async function runPostTranscription(
     );
     try {
       const reference = await BuildActionsReference(userId);
-      const content = await callLLMWithRetry(
+      const content = await DictationLlmComplete(
         ACTIONS_SYSTEM_PROMPT,
         BuildActionsPrompt(promptText, language, new Date(), reference),
         ComputeActionMaxTokens(promptText),
@@ -1166,7 +1167,7 @@ export async function DictationPolishTranscript(
     "dictation.target_language": targetLanguage !== null,
   });
   try {
-    const content = await callLLMWithRetry(
+    const content = await DictationLlmComplete(
       POLISH_SYSTEM_PROMPT,
       BuildPolishPrompt(transcript, language, targetLanguage),
       ComputeMaxTokens(transcript),
@@ -1190,10 +1191,10 @@ export async function DictationPolishTranscript(
   }
 }
 
-// ── LLM API call with retry ───────────────────────────────────────────────────
+// ── LLM API call ─────────────────────────────────────────────────────────────
 
 /**
- * Runs one completion with the dictation retry policy. Exported for the
+ * Runs one completion through the shared LLM adapter. Exported for the
  * long-form summarizer, which shares the same endpoint and key.
  */
 export async function DictationLlmComplete(
@@ -1201,7 +1202,14 @@ export async function DictationLlmComplete(
   prompt: string,
   maxTokens: number,
 ): Promise<string> {
-  return callLLMWithRetry(systemPrompt, prompt, maxTokens);
+  return LlmComplete(config, {
+    systemPrompt,
+    userPrompt: prompt,
+    temperature: 0.3,
+    maxTokens,
+    timeoutMs: 60000,
+    logPrefix: "[Dictation]",
+  });
 }
 
 /** Whether an LLM is configured (translation, polish, summaries, actions). */
@@ -1209,66 +1217,3 @@ export function DictationIsLlmConfigured(): boolean {
   return !!config?.LLM_API_KEY;
 }
 
-export function DictationLlmRetryDelayMs(
-  attempt: number,
-  random: () => number = Math.random,
-): number {
-  const base = Math.pow(2, attempt) * 1000;
-  const jitter = 0.5 + 0.5 * Math.min(1, Math.max(0, random()));
-  return Math.round(base * jitter);
-}
-
-async function callLLMWithRetry(
-  systemPrompt: string,
-  prompt: string,
-  maxTokens: number,
-  maxRetries = 3,
-): Promise<string> {
-  let lastError: Error | undefined;
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const response = await axios.post(
-        config.LLM_API_URL,
-        {
-          model: config.LLM_MODEL,
-          temperature: 0.3,
-          max_tokens: maxTokens,
-          messages: [
-            {
-              role: "system",
-              content: systemPrompt,
-            },
-            {
-              role: "user",
-              content: prompt,
-            },
-          ],
-        },
-        {
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${config.LLM_API_KEY}`,
-          },
-          timeout: 60000,
-        },
-      );
-      return response.data?.choices?.[0]?.message?.content || "";
-    } catch (error) {
-      lastError = error as Error;
-      const status = (error as { response?: { status?: number } })?.response
-        ?.status;
-      if (status && status < 500 && status !== 429) {
-        throw error;
-      }
-      if (attempt < maxRetries - 1) {
-        const delay = DictationLlmRetryDelayMs(attempt);
-        logger.warn(
-          `[Dictation] LLM API attempt ${attempt + 1} failed (status=${status}), retrying in ${delay}ms: ${lastError.message}`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
-  }
-  throw lastError || new Error("LLM API call failed after retries");
-}

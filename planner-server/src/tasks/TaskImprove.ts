@@ -1,5 +1,5 @@
-import axios from "axios";
 import { Config } from "../Config";
+import { LlmComplete } from "../utils/LlmUtils";
 
 const logger = console;
 
@@ -85,66 +85,18 @@ export async function TaskImproveText(
   title: string,
   description: string,
 ): Promise<ImprovedText | null> {
-  const content = await callLLMWithRetry(BuildImprovePrompt(title, description));
+  const content = await LlmComplete(config, {
+    systemPrompt: SYSTEM_PROMPT,
+    userPrompt: BuildImprovePrompt(title, description),
+    temperature: 0.3,
+    maxTokens: 1000,
+    timeoutMs: 60000,
+    logPrefix: "[TaskImprove]",
+  });
   const parsed = ParseImprovedText(content);
   if (!parsed) {
     logger.warn("[TaskImprove] LLM returned a malformed response");
     return null;
   }
   return parsed;
-}
-
-// ── LLM API call with retry ──────────────────────────────────────────────────
-
-async function callLLMWithRetry(
-  prompt: string,
-  maxRetries = 3,
-): Promise<string> {
-  let lastError: Error | undefined;
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const response = await axios.post(
-        config.LLM_API_URL,
-        {
-          model: config.LLM_MODEL,
-          temperature: 0.3,
-          max_tokens: 1000,
-          messages: [
-            {
-              role: "system",
-              content: SYSTEM_PROMPT,
-            },
-            {
-              role: "user",
-              content: prompt,
-            },
-          ],
-        },
-        {
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${config.LLM_API_KEY}`,
-          },
-          timeout: 60000,
-        },
-      );
-      return response.data?.choices?.[0]?.message?.content || "";
-    } catch (error) {
-      lastError = error as Error;
-      const status = (error as { response?: { status?: number } })?.response
-        ?.status;
-      if (status && status < 500 && status !== 429) {
-        throw error;
-      }
-      if (attempt < maxRetries - 1) {
-        const delay = Math.pow(2, attempt) * 1000;
-        logger.warn(
-          `[TaskImprove] LLM API attempt ${attempt + 1} failed (status=${status}), retrying in ${delay}ms: ${lastError.message}`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
-  }
-  throw lastError || new Error("LLM API call failed after retries");
 }

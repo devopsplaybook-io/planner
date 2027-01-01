@@ -8,8 +8,10 @@ import {
   DbUtilsGetType,
   DbUtilsInit,
   DbUtilsIsUniqueViolation,
+  DbUtilsPreparedStatementCacheSizeGet,
   DbUtilsQueryCountGet,
   DbUtilsQueryCountReset,
+  DbUtilsQuerySQL,
   DbUtilsQuerySQLIn,
 } from "../utils/DbUtils";
 import { Config } from "../Config";
@@ -40,15 +42,22 @@ describe("DbUtils", () => {
       expect(result).toBe("VALUES ($1, $2, $3, $4, $5)");
     });
 
-    it("should treat a literal ? inside SQL as a placeholder (documented constraint)", () => {
-      // The helper is not string-literal aware: SQL passed through it must
-      // never contain a literal "?" (here in a string literal and the
-      // PostgreSQL JSON "?" operator) because both get rewritten as $n.
+    it("should preserve literal ? inside quoted strings and comments", () => {
+      const sql =
+        "SELECT '?' AS q, \"-?\" FROM t -- comment ?\n WHERE id = ? AND note = ? /* ? */";
+      expect(convertToPostgresPlaceholders(sql)).toBe(
+        "SELECT '?' AS q, \"-?\" FROM t -- comment ?\n WHERE id = $1 AND note = $2 /* ? */",
+      );
+    });
+
+    it("should handle escaped quotes around a literal ?", () => {
       expect(
         convertToPostgresPlaceholders(
-          "SELECT '?' AS q WHERE data ? 'k' AND id = ?",
+          "SELECT 'it''s ?' AS q WHERE id = ? AND data = E'\\'?\\'' AND other = ?",
         ),
-      ).toBe("SELECT '$1' AS q WHERE data $2 'k' AND id = $3");
+      ).toBe(
+        "SELECT 'it''s ?' AS q WHERE id = $1 AND data = E'\\'?\\'' AND other = $2",
+      );
     });
   });
 
@@ -82,6 +91,45 @@ describe("DbUtils", () => {
       expect(DbUtilsIsUniqueViolation(undefined)).toBe(false);
       expect(DbUtilsIsUniqueViolation({})).toBe(false);
       expect(DbUtilsIsUniqueViolation("23505")).toBe(false);
+    });
+  });
+
+  describe("SQLite prepared statement cache", () => {
+    const dir = path.join(
+      os.tmpdir(),
+      `planner-dbutils-cache-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    );
+
+    beforeEach(async () => {
+      await fs.ensureDir(dir);
+      const config = new Config();
+      config.DATA_DIR = dir;
+      await DbUtilsInit(config);
+    });
+
+    afterEach(async () => {
+      await DbUtilsClose();
+      await fs.remove(dir);
+    });
+
+    it("should cache a prepared statement reused by identical SQL", async () => {
+      await DbUtilsQuerySQL("SELECT 1 AS v");
+      await DbUtilsQuerySQL("SELECT 1 AS v");
+      expect(DbUtilsPreparedStatementCacheSizeGet()).toBe(1);
+    });
+
+    it("should bound the cache to 100 statements", async () => {
+      for (let i = 0; i < 101; i++) {
+        await DbUtilsQuerySQL(`SELECT ${i} AS v`);
+      }
+      expect(DbUtilsPreparedStatementCacheSizeGet()).toBe(100);
+    });
+
+    it("should reset the cache on close", async () => {
+      await DbUtilsQuerySQL("SELECT 1 AS v");
+      expect(DbUtilsPreparedStatementCacheSizeGet()).toBe(1);
+      await DbUtilsClose();
+      expect(DbUtilsPreparedStatementCacheSizeGet()).toBe(0);
     });
   });
 
