@@ -1,14 +1,12 @@
--- Push notification log claims are per recipient and channel so each user
--- gets their own claim and a failed send can be released. Legacy rows have no
--- recipient and are discarded (at most one repeat reminder after upgrade).
-CREATE TABLE push_notifications_log_new (
-    taskId VARCHAR(50) NOT NULL,
-    dueDate VARCHAR(20) NOT NULL,
-    kind VARCHAR(32) NOT NULL,
-    userId VARCHAR(50) NOT NULL DEFAULT '',
-    channel VARCHAR(20) NOT NULL DEFAULT 'push',
-    dateSent VARCHAR(100) NOT NULL,
-    PRIMARY KEY (taskId, dueDate, kind, userId, channel)
-);
-DROP TABLE push_notifications_log;
-ALTER TABLE push_notifications_log_new RENAME TO push_notifications_log;
+-- Label uniqueness for notes and task templates (mirroring task_labels) and
+-- composite indexes for the dateCreated DESC list queries.
+DELETE FROM note_labels WHERE id NOT IN (SELECT MIN(id) FROM note_labels GROUP BY noteId, name);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_note_labels_noteId_name ON note_labels(noteId, name);
+DELETE FROM task_template_labels WHERE id NOT IN (SELECT MIN(id) FROM task_template_labels GROUP BY templateId, name);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_task_template_labels_templateId_name ON task_template_labels(templateId, name);
+CREATE INDEX IF NOT EXISTS idx_tasks_dateCreated ON tasks(dateCreated);
+CREATE INDEX IF NOT EXISTS idx_tasks_projectId_dateCreated ON tasks(projectId, dateCreated);
+CREATE INDEX IF NOT EXISTS idx_notes_dateCreated ON notes(dateCreated);
+CREATE INDEX IF NOT EXISTS idx_notes_projectId_dateCreated ON notes(projectId, dateCreated);
+CREATE INDEX IF NOT EXISTS idx_task_templates_dateCreated ON task_templates(dateCreated);
+CREATE INDEX IF NOT EXISTS idx_task_templates_projectId_dateCreated ON task_templates(projectId, dateCreated);

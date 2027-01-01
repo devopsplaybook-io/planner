@@ -36,11 +36,14 @@
 
 - [x] `JWT_KEY` is mandatory outside `DEV_MODE`: startup fails with a clear error when it is missing, empty, whitespace-only or the public placeholder `dev`
 - [x] In `DEV_MODE` a missing key is replaced by a generated, per-process strong key (stable across configuration reloads), so tokens can always be signed; an explicitly configured key is kept
+- [x] `TRUST_PROXY` configures Fastify's `trustProxy` (default `loopback,linklocal,uniquelocal`; accepts `true`/`false` or comma-separated trusted proxies/subnets) so `req.ip` reflects the real client behind an ingress or reverse proxy for rate limiters and audit events. Set `TRUST_PROXY=false` when the server is directly exposed so `X-Forwarded-For` cannot be spoofed.
+- [x] Runtime configuration reload is atomic: the new config file is parsed, clamped and validated (including `JWT_KEY`) into a snapshot before being published in one assignment; a failing reload keeps the previous configuration. Startup-only settings (port, `TRUST_PROXY`, multipart size, CORS, database/data directories, `DEV_MODE`, every `LOGIN_CODE_*` and the registration-captured `RATE_LIMIT_*` route maxima) log a warning when changed during a reload and require a restart.
+- [x] The login-code poll endpoint has a per-client-IP limit (`LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX`, default 120/60 s) on top of the library's per-request-token limit, so rotating request tokens cannot bypass throttling.
 
 ### Security headers
 
-- [x] HTML (SPA) responses carry a Content-Security-Policy: `default-src 'self'`, same-origin scripts plus the SHA-256 hashes of every inline `<script>` found in the generated HTML at startup (import maps included, JSON blocks excluded), `wasm-unsafe-eval` for pdf.js, `style-src 'unsafe-inline'` for Vue/Pico inline styles, `object-src 'none'`, `base-uri 'self'` and `frame-ancestors 'none'`
-- [x] Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY` unless the route already set them
+- [x] HTML (SPA) responses carry a Content-Security-Policy: `default-src 'self'`, same-origin scripts plus the SHA-256 hashes of every inline `<script>` found in the generated HTML at startup (import maps included, JSON blocks excluded), `wasm-unsafe-eval` for pdf.js, `style-src 'self' 'unsafe-inline'` (Nuxt/Vue inline styles and dynamic style bindings, PicoCSS; hashes/nonces cannot cover them without rewriting the web app), `img-src 'self' data: blob:` (same-origin/data/blob only; remote `https:` images dropped because web markdown already restricts images to same-origin via its DOMPurify hook), `object-src 'none'`, `base-uri 'self'` and `frame-ancestors 'none'`. If the web root is absent at startup, the inline-script hash scan is retried on the first HTML response.
+- [x] Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `Strict-Transport-Security: max-age=31536000; includeSubDomains` unless the route already set them
 - [x] The CSP is applied to `text/html` responses only and never replaces a route's own policy: attachment downloads keep their `sandbox` CSP and inline PDFs keep their exact `application/pdf` content type without sandbox
 
 ## Web Side
@@ -64,4 +67,4 @@
 - [x] A shared attachment-viewer registry (file extension → viewer kind: image / pdf / audio / none) and a shared fullscreen viewer component decide how each attachment renders in the task and note dialogs; new viewer types are added in one place
 - [x] PDF attachments render inline through the bundled pdf.js renderer (pages drawn on canvas fit to the viewer width, scrollable): the browser's built-in PDF viewer cannot render PDFs inside iframes on mobile Chromium, so it is not an option; the pdf.js library and worker are lazy-loaded on first use. Inline PDF responses keep nosniff + the exact application/pdf content type and omit the sandbox CSP
 
-_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2026-11-02_
+_Implementation: [x]=Done [~]=Partial [ ]=Not Started | Last spec review: 2027-01-01_

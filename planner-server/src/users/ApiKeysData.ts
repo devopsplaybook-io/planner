@@ -3,6 +3,7 @@ import {
   DbUtilsExecSQL,
   DbUtilsQuerySQL,
   DbUtilsGetType,
+  DbUtilsTransaction,
 } from "../utils/DbUtils";
 
 export async function ApiKeysDataGetByUserId(
@@ -33,25 +34,29 @@ export async function ApiKeysDataGetByKey(
     return null;
   }
   const apiKey = ApiKey.fromJson(rows[0]);
-  if (apiKey.expiresAt && apiKey.expiresAt < new Date().toISOString()) {
+  const ms = apiKey.expiresAt ? Date.parse(apiKey.expiresAt) : NaN;
+  if (apiKey.expiresAt && (!Number.isFinite(ms) || ms <= Date.now())) {
     return null;
   }
   return apiKey;
 }
 
 export async function ApiKeysDataAdd(apiKey: ApiKey): Promise<void> {
-  // Delete any existing key for this user first (1 per user)
-  await DbUtilsExecSQL(SQL_QUERIES.DELETE_BY_USER_ID[DbUtilsGetType()], [
-    apiKey.userId,
-  ]);
-  await DbUtilsExecSQL(SQL_QUERIES.INSERT[DbUtilsGetType()], [
-    apiKey.id,
-    apiKey.userId,
-    apiKey.keyHash,
-    apiKey.keyPrefix,
-    apiKey.expiresAt || null,
-    apiKey.dateCreated,
-  ]);
+  // Delete any existing key for this user first (1 per user), atomically so
+  // concurrent creates cannot interleave and hit the UNIQUE userId constraint.
+  await DbUtilsTransaction(async () => {
+    await DbUtilsExecSQL(SQL_QUERIES.DELETE_BY_USER_ID[DbUtilsGetType()], [
+      apiKey.userId,
+    ]);
+    await DbUtilsExecSQL(SQL_QUERIES.INSERT[DbUtilsGetType()], [
+      apiKey.id,
+      apiKey.userId,
+      apiKey.keyHash,
+      apiKey.keyPrefix,
+      apiKey.expiresAt || null,
+      apiKey.dateCreated,
+    ]);
+  });
 }
 
 export async function ApiKeysDataDeleteByUserId(

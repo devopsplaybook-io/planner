@@ -141,6 +141,19 @@ export async function DbUtilsTransaction<T>(fn: () => Promise<T>): Promise<T> {
   });
 }
 
+/**
+ * Acquires a transaction-scoped advisory lock on PostgreSQL so concurrent
+ * replicas serialize a read-check-write sequence. No-op on SQLite, whose
+ * single-connection serialized transactions already provide the guarantee.
+ * Must be called inside DbUtilsTransaction.
+ */
+export async function DbUtilsAdvisoryXactLock(key: string): Promise<void> {
+  if (DbUtilsGetType() === "sqlite") {
+    return;
+  }
+  await DbUtilsQuerySQL("SELECT pg_advisory_xact_lock(hashtext(?))", [key]);
+}
+
 export function DbUtilsExecSQL(
   sql: string,
   params: unknown[] = [],

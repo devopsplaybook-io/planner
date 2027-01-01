@@ -103,16 +103,31 @@ planner/
 
 ## Session policy
 
-`JWT_VALIDITY_DURATION` is 30 days (literal `2592000`) and there is **no
-absolute cap**: the custom `Auth` signs `exp = now + validity` and the config
-chain (constructor default, `config.json`, environment) never sets a
-`JWT_SESSION_MAX_DURATION`. The client reissues the session on startup through
-`POST /api/users/session`. API-key clients (agents, scripts) resolve their
-identity through the read-only `GET /api/users/me`, which accepts either
-credential and never mints a token. Keep this deviation in sync with the
-[session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md)
-and the literal assertion in `Config.spec.ts`. This server does not use
-`ConfigBase`, so the common-utils `addConfigField` pitfall does not apply.
+Planner follows the standard
+[session policy](https://github.com/devopsplaybook-io/common-utils/blob/main/docs/auth-session-policy.md):
+30-day sliding validity (`JWT_VALIDITY_DURATION`, literal `2592000`) with a
+90-day absolute cap (`JWT_SESSION_MAX_DURATION`, default `7776000`, clamped to
+never be below the validity). `AuthGenerateJWT(user, sessionStartedAt?)` embeds
+the numeric `sessionStartedAt` claim in the JWT and signs
+`exp = min(now + JWT_VALIDITY_DURATION, sessionStartedAt + JWT_SESSION_MAX_DURATION)`;
+`jwtDecodeCached` rejects tokens past `sessionStartedAt + JWT_SESSION_MAX_DURATION`.
+Every renewal through `POST /api/users/session` passes the session's original
+`sessionStartedAt`, so refreshing cannot extend a session past the cap. Legacy
+tokens without the claim stay valid until their current expiry and acquire the
+claim on first renewal. Keep the effective values in sync with the literal
+assertions in `Config.spec.ts`. This server does not use `ConfigBase`, so the
+common-utils `addConfigField` pitfall does not apply.
+
+Known limitation: revocation (`tokenVersion`, role/password changes, logout)
+relies on a per-process user cache with a 30 s TTL (`AUTH_USER_CACHE_TTL_MS`),
+so across multiple replicas a revoked credential can remain accepted for up to
+that cache TTL on another process.
+
+API-key clients (agents, scripts) resolve their identity through the read-only
+`GET /api/users/me`, which accepts either credential and never mints a token.
+API-key management endpoints (`POST`/`DELETE` own key and admin
+`POST`/`DELETE /:id/api-key`) accept interactive JWT sessions only; API keys
+get `403`.
 
 ## CI/CD
 

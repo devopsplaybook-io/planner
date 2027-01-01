@@ -7,6 +7,57 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.6.0] - 2027-01-01
 
+### Security
+
+- API-key management now requires an interactive JWT session: `POST`/`DELETE
+  /api/users/api-key` (own key) and `POST`/`DELETE /api/users/:id/api-key`
+  (admin) reject API-key credentials with 403, so a long-lived key can no
+  longer create, rotate or revoke keys. `GET` endpoints still accept either
+  credential; API keys keep working for other routes and the calendar feed.
+- Brute-force limiters: failed logins are capped at 10 per client IP + username
+  and 30 per client IP per 15 minutes; own-password changes are capped at 10
+  wrong old-password attempts per user and per client IP per 15 minutes. Both
+  answer 429 `Too Many Attempts` with `Retry-After`, and their in-memory maps
+  are bounded (10,000 keys, expired entries swept, oldest evicted).
+- `TRUST_PROXY` configures Fastify's `trustProxy` (default
+  `loopback,linklocal,uniquelocal`) so login/password limiters, login-code
+  limits and audit event IPs see the real client IP behind an ingress; set
+  `TRUST_PROXY=false` when the server is directly exposed.
+- Absolute session cap: sessions keep their 30-day sliding validity but can no
+  longer be renewed beyond 90 days (`JWT_SESSION_MAX_DURATION`, default
+  `7776000`). Issued JWTs carry `sessionStartedAt`, renewals preserve it and
+  tokens past the cap are rejected. Existing sessions acquire the cap on first
+  renewal.
+- Transactional user bootstrap and admin guards: first-admin bootstrap is
+  serialized (exactly one concurrent bootstrap wins), admin updates/deletes
+  re-check the last-admin invariant inside a transaction so concurrent
+  demotions/deletes cannot leave zero admins.
+- Login-code hardening: poll requests also have a per-client-IP limit
+  (`LOGIN_CODE_RATE_LIMIT_POLL_IP_MAX`, default 120/60 s) on top
+  of the per-request-token limit; redemption fails closed when the approving
+  user was deleted (`approver_missing`, no session issued).
+- Calendar feed responses (including 401/403) carry `Cache-Control: private,
+  no-store` and `Pragma: no-cache`; the `x-api-key` header is documented as the
+  preferred authentication over the `?apiKey=` fallback.
+- Security headers: CSP images are restricted to `'self' data: blob:` (remote
+  `https:` images removed) and every response without its own policy carries
+  `Strict-Transport-Security: max-age=31536000; includeSubDomains`. The inline
+  script hash scan retries when the web root is absent at startup.
+
+### Added
+
+- API-key creation validates `expiresAt`: it must be a valid future ISO date
+  when provided (`400 Invalid: expiresAt` otherwise); creating a key replaces
+  the previous key atomically in one transaction.
+- Migration `init-0031` (SQLite and PostgreSQL) adds indexes
+  `idx_api_keys_keyHash` and `users_login_codes_previous_code_hash`.
+- Atomic, validated runtime configuration reload: a new config file is built
+  and validated into a snapshot before being published in one step; failing
+  reloads keep the running configuration. Settings that only apply at startup
+  (port, trust proxy, multipart size, CORS, database/data dirs, `DEV_MODE`, all
+  `LOGIN_CODE_*` and registration-time `RATE_LIMIT_*` maxima) log a warning
+  when changed and require a restart.
+
 ### Changed
 
 - Task templates: moving a template now requires update permission on the
@@ -23,7 +74,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (90 days). Task-update notifications batch subscription lookups with bounded
   concurrency. An invalid `WEB_PUSH_SCHEDULE_CRON` is logged and skipped at
   startup instead of throwing (recommendation scheduling behaves the same).
-  Migration `init-0032` extends the `push_notifications_log` primary key to
+  Migration `init-0033` extends the `push_notifications_log` primary key to
   `(taskId, dueDate, kind, userId, channel)` and discards legacy rows (which had
   no recipient), so a reminder already sent before the upgrade may fire once
   more on the first run after it.
@@ -38,7 +89,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   permission is evaluated on the state transition so a title suffix and a Done
   status sent in two updates still require the "all" permission; task/note
   comment bodies are validated (non-empty string, at most 10000 characters);
-  new `init-0031` migration deduplicates `note_labels`/`task_template_labels`
+  new `init-0032` migration deduplicates `note_labels`/`task_template_labels`
   and adds unique indexes plus composite `dateCreated` list indexes.
 - Projects: the server enforces the project hierarchy rules (name
   normalization, case-insensitive uniqueness, delete blocked while sub-projects
@@ -58,6 +109,16 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   replicas do not run cleanup concurrently.
 - Shared helper cleanups: IN-list queries are chunked, and `ProjectHierarchy`
   mirrors the web client rules on the server.
+
+### Rollout notes
+
+- API-key clients can no longer create, rotate or revoke API keys; they must
+  sign in interactively in the browser to manage keys. Existing API keys
+  continue to authenticate API requests and the calendar feed.
+- The default `TRUST_PROXY` honors `X-Forwarded-For` from loopback/cluster
+  proxies; set `TRUST_PROXY=false` if the server is exposed directly.
+- Existing sessions without a `sessionStartedAt` claim remain valid until
+  their current expiry and acquire the 90-day cap on first renewal.
 
 ## [1.5.1] - 2026-12-31
 

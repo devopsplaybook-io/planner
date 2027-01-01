@@ -24,6 +24,14 @@ describe("UserPassword", () => {
     await UserPasswordSetPassword(user, password);
     expect(await UserPasswordCheckPassword(user, passwordWrong)).toBeFalsy();
   });
+
+  it("should return false for missing users or non-string passwords", async () => {
+    const user = new User();
+    await UserPasswordSetPassword(user, "testPassword1234");
+    expect(await UserPasswordCheckPassword(null, "testPassword1234")).toBe(false);
+    expect(await UserPasswordCheckPassword(user, 123)).toBe(false);
+    expect(await UserPasswordCheckPassword(user, "")).toBe(false);
+  });
 });
 
 describe("UserPasswordValidate", () => {
@@ -40,6 +48,15 @@ describe("UserPasswordValidate", () => {
 
   it("should reject an empty password", () => {
     expect(UserPasswordValidate("")).toBe(
+      "Invalid: Password (minimum 8 characters)",
+    );
+  });
+
+  it("should reject non-string passwords", () => {
+    expect(UserPasswordValidate(12345678)).toBe(
+      "Invalid: Password (minimum 8 characters)",
+    );
+    expect(UserPasswordValidate(null)).toBe(
       "Invalid: Password (minimum 8 characters)",
     );
   });

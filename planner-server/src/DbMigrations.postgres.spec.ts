@@ -175,6 +175,8 @@ describePostgres("RunMigrations (PostgreSQL)", () => {
     ).map((r) => r.indexname as string);
     expect(indexes).toContain("idx_users_name");
     expect(indexes).toContain("idx_settings_category");
+    expect(indexes).toContain("idx_api_keys_keyHash");
+    expect(indexes).toContain("users_login_codes_previous_code_hash");
     expect(indexes).toContain("idx_note_labels_noteId_name");
     expect(indexes).toContain("idx_task_template_labels_templateId_name");
     expect(indexes).toContain("idx_tasks_dateCreated");

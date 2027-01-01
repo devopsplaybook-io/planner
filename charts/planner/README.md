@@ -146,6 +146,26 @@ Non-secret settings can be applied in two ways:
    precedence over `config.json`. Use `extraEnvFrom` to bulk-import a Secret or
    ConfigMap.
 
+### Trusted proxy (`TRUST_PROXY`)
+
+The server's Fastify `trustProxy` defaults to `loopback,linklocal,uniquelocal`,
+which honors `X-Forwarded-For` from loopback and in-cluster proxies/ingresses
+(the usual Kubernetes topology). Configure it either through the `config` map
+or as an environment variable, for example when Planner is exposed directly and
+must ignore forwarded headers:
+
+```yaml
+config:
+  TRUST_PROXY: "false"
+# or:
+extraEnv:
+  - name: TRUST_PROXY
+    value: "false"
+```
+
+`TRUST_PROXY` is startup-only: changing it requires a pod restart (a `config`
+change already rolls the pod via the config checksum annotation).
+
 ## Values
 
 | Key | Type | Default | Description |

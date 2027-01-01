@@ -8,8 +8,8 @@ export const USER_PASSWORD_MIN_LENGTH = 8;
  * deliberately not validated so existing shorter passwords keep working.
  * Returns an error message, or null when the password is acceptable.
  */
-export function UserPasswordValidate(password: string): string | null {
-  if (!password || password.length < USER_PASSWORD_MIN_LENGTH) {
+export function UserPasswordValidate(password: unknown): string | null {
+  if (typeof password !== "string" || password.length < USER_PASSWORD_MIN_LENGTH) {
     return `Invalid: Password (minimum ${USER_PASSWORD_MIN_LENGTH} characters)`;
   }
   return null;
@@ -39,7 +39,10 @@ export async function UserPasswordSetPassword(
 
 export async function UserPasswordCheckPassword(
   user: User,
-  password: string,
+  password: unknown,
 ): Promise<boolean> {
+  if (!user || typeof password !== "string" || password.length === 0) {
+    return false;
+  }
   return await bcrypt.compare(password, user.passwordEncrypted);
 }
